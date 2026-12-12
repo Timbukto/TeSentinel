@@ -6,10 +6,23 @@ walking past, this tool ranks events by how interesting they look and shows you
 a short review queue first — with reasons. **It never deletes or modifies your
 original footage.**
 
-> Status: MVP slice built and verified on synthetic clips. No real Tesla clips
-> have been processed yet (thumbstick not available at build time). Validate
-> recall on your own footage (Phase 0, see Roadmap) before trusting the
-> "likely boring" tier.
+> Status: MVP slice built and verified on synthetic clips, plus a smoke test
+> on a public 2019 sample set (see below). No parked Sentry footage from the
+> project owner's car has been processed yet. Validate recall on your own
+> footage (Phase 0, see Roadmap) before trusting the "likely boring" tier.
+
+**Sample-clip smoke test (night 1):** Downloaded `SentryCam-SampleClips`
+(GitHub, ~32MB, no licence stated — kept local under gitignored
+`sample_data/`, not redistributed). The pipeline decoded them fine
+(1280×960, ~59s, 36fps) and ranked all 3 events REVIEW (89–99) — correctly,
+because inspection showed they are all *driving* Dashcam footage, not parked
+Sentry events. That validated ingest/decode/contact-sheets and exposed
+old-format quirks that are now handled (timestamp-suffixed camera names,
+multi-segment events, and preferring `SentryClips` over `RecentClips` so
+rolling driving footage can't flood the review queue). Public samples are
+useless for threshold validation: people only upload clips where something
+happened, so there are no boring negatives. Phase 0 on real parked footage
+is still the go/no-go gate before building the web UI.
 
 ## How it works
 
@@ -109,8 +122,10 @@ or NAS), or just re-ingest from the thumbstick there.
 
 ## Roadmap
 
-- **Phase 0 (next):** Label ~20 real events from the thumbstick, measure
-  recall/false-negative rate and processing speed on the 4060. Go/no-go gate.
+- **Phase 0 (next):** Label ~20 real parked Sentry events from the thumbstick,
+  measure recall/false-negative rate and processing speed on the 4060.
+  Go/no-go gate (public sample clips can't substitute — they're driving
+  footage and incident-biased, see smoke-test note above).
 - Phase 1 polish: per-camera "your car" zones, background-anomaly axis,
   better dwell tracking.
 - Phase 2: enable/test VLM backend on the desktop; compare against labels.

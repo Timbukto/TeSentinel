@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from tesla_sentry_ai import db
-from tesla_sentry_ai.ingest import discover_events, ingest
+from tesla_sentry_ai.ingest import camera_for_file, discover_events, ingest
 
 
 def _make_event(root: Path, name: str, cameras=("front", "left_repeater")) -> Path:
@@ -24,6 +24,16 @@ class TestIngest(unittest.TestCase):
         self.library = self.root / "library"
         _make_event(self.source, "2026-01-01_10-00-00")
         _make_event(self.source, "2026-01-01_11-00-00", cameras=("front", "back"))
+        # Rolling driving footage should not be discovered when SentryClips exists.
+        recent = self.source / "TeslaDashcam" / "RecentClips"
+        recent.mkdir(parents=True)
+        (recent / "2026-01-01_09-00-00-front.mp4").write_bytes(b"driving")
+
+    def test_camera_for_old_timestamp_filenames(self):
+        self.assertEqual(camera_for_file(Path("2019-09-07_19-20-02-front.mp4")), "front")
+        self.assertEqual(camera_for_file(Path("2019-09-07_19-20-02-left_repeater.mp4")), "left_repeater")
+        self.assertEqual(camera_for_file(Path("front.mp4")), "front")
+        self.assertEqual(camera_for_file(Path("back.mp4")), "back")
 
     def test_discover_from_drive_root(self):
         events = discover_events(self.source)

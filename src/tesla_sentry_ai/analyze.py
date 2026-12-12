@@ -244,20 +244,35 @@ def analyze_event(
     if detector_note:
         notes.append(detector_note)
 
+    # Aggregate across files per camera: modern events have one file per
+    # camera, but older TeslaCam saved events can hold several segments.
+    samples_by_cam: dict[str, list[dict[str, Any]]] = {}
+    duration_by_cam: dict[str, float] = {}
     for f in files:
         path = Path(f["library_path"]) if f["library_path"] else Path(f["source_path"] or "")
         cam = f["camera"]
+        samples_by_cam.setdefault(cam, [])
         if not path.is_file():
             notes.append(f"{cam}: video file missing at {path}")
-            camera_metrics[cam] = {"samples": 0}
             continue
         try:
             samples, probe = media.sample_frames(path, interval, max_frames)
         except RuntimeError as exc:
             notes.append(str(exc))
             samples, probe = [], {"ok": False}
-        probes[cam] = {k: v for k, v in probe.items() if k != "ok"}
-        camera_metrics[cam] = summarize_camera(samples)
+        probes[f["filename"]] = {k: v for k, v in probe.items() if k != "ok"}
+        # Keep timestamps continuous when a camera has several segments.
+        offset = duration_by_cam.get(cam, 0.0)
+        if offset:
+            for s in samples:
+                s["t_sec"] = round(float(s.get("t_sec") or 0.0) + offset, 2)
+        samples_by_cam[cam].extend(samples)
+        seg_dur = float(probe.get("duration_sec") or 0.0)
+        if seg_dur:
+            duration_by_cam[cam] = offset + seg_dur
+
+    for cam, samples in samples_by_cam.items():
+        camera_metrics[cam] = summarize_camera(samples) if samples else {"samples": 0}
         kept = [s for s in samples if s.get("frame") is not None]
         if detector is not None and kept:
             per_camera_detections[cam] = [detector.detect(s["frame"]) for s in kept]
@@ -344,7 +359,7 @@ def analyze_library(
                 db.upsert_analysis(conn, int(event["id"]), result)
                 probes = (result.get("metrics") or {}).get("probes") or {}
                 for f in files:
-                    probe = probes.get(f["camera"])
+                    probe = probes.get(f["filename"]) or probes.get(f["camera"])
                     if probe:
                         db.update_file_probe(conn, int(f["id"]), probe)
                 stats["analysed"] += 1

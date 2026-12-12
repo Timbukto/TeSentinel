@@ -32,7 +32,11 @@ VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".avi"}
 
 def camera_for_file(path: Path) -> str:
     stem = path.stem.lower()
-    return KNOWN_CAMERAS.get(stem, stem)
+    if stem in KNOWN_CAMERAS:
+        return KNOWN_CAMERAS[stem]
+    # Older TeslaCam naming: "<timestamp>-<camera>.mp4"
+    suffix = stem.rsplit("-", 1)[-1]
+    return KNOWN_CAMERAS.get(suffix, stem)
 
 
 def _event_dirs(root: Path) -> list[Path]:
@@ -84,8 +88,17 @@ def discover_events(source: str | Path) -> list[EventSource]:
         raise FileNotFoundError(f"source not found: {root}")
     if root.is_file():
         raise ValueError("source must be a folder (drive root, TeslaDashcam, SentryClips, or an event folder)")
+    # This tool triages parked Sentry events. When a SentryClips folder is
+    # present, prefer it over the whole TeslaCam tree — otherwise rolling
+    # Dashcam driving footage (RecentClips) floods the review tier, since
+    # a moving car scores "interesting motion" everywhere.
+    search_root = root
+    for cand in (root / "SentryClips", root / "TeslaDashcam" / "SentryClips"):
+        if cand.is_dir():
+            search_root = cand
+            break
     events: list[EventSource] = []
-    for d in _event_dirs(root):
+    for d in _event_dirs(search_root):
         vids = sorted(
             f for f in d.iterdir()
             if f.is_file() and f.suffix.lower() in VIDEO_SUFFIXES

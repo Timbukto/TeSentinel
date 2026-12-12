@@ -8,6 +8,8 @@ dist/
 src/*.egg-info/
 
 # Local data — never commit footage, libraries, DBs, or model weights
+sample_data/
+sample_library/
 library/
 demo_output/
 demo_source/
