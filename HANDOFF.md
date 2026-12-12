@@ -1,0 +1,131 @@
+# Handoff — resume here (waiting on the owner's Tesla USB thumbstick)
+
+_Last updated: night 1 build session. Project paused until the owner provides
+the thumbstick with real parked Sentry clips. Everything below is the state
+needed to resume without re-deriving it._
+
+## TL;DR
+
+- **Repo:** https://github.com/Timbukto/Tesla_Sentry_AI (public, MIT, branch `main`)
+- **Head commit:** `a13c325` (Add MIT LICENSE). History (newest→oldest):
+  `a13c325` LICENSE · `b9196b5` HF smoke test · `4af86ec` web UI ·
+  `9507cfb` public-sample compat · `d3acd90` MVP pipeline.
+- **Built & verified:** CLI pipeline (ingest→analyse→ranked report), local web
+  review UI, laptop + desktop-4060 profiles, doctor/bootstrap scripts.
+  23 unit tests pass. Detector (YOLO) integration verified on CPU.
+- **Not yet done (blocked on thumbstick):** Phase 0 validation on the owner's
+  real parked SentryClips + threshold tuning; GPU detector/VLM runs on the
+  RTX 4060 desktop happen after that.
+- **Safety invariants:** original footage is never deleted/moved/modified;
+  thumbstick is read-only source; footage/DBs/weights are gitignored and
+  never committed; web UI binds `127.0.0.1` only.
+
+## What exists
+
+| Piece | Where | Notes |
+|---|---|---|
+| Ingest | `src/tesla_sentry_ai/ingest.py` | Finds event folders (prefers `SentryClips` over `RecentClips` driving footage), copies new events only, SQLite fingerprint dedupe, idempotent |
+| Analyse | `analyze.py`, `media.py` | Sequential decode (~5fps motion), sampled contact sheets, motion scoring; optional YOLO detector (person/vehicle features + boost), optional VLM backend (Ollama, off by default) |
+| Report | `report.py` | Ranked `report.html` + `summary.json` + `review.md`; REVIEW→BRIEF LOOK→LIKELY BORING (collapsed) |
+| Web UI | `webapp.py`, CLI `serve` | FastAPI, localhost only: queue+filters, synced multi-cam playback (play/pause/seek/speed/camera toggles), contact sheets, metrics, feedback POST → same DB as CLI |
+| Doctor/bootstrap | `doctor.py`, `scripts/bootstrap.ps1` | Detects Python/deps/GPU/VRAM, recommends profile; `-WithML -WithWeb` for desktop |
+| Configs | `configs/laptop.yaml`, `configs/desktop-4060.yaml` | Same code, hardware profiles. 4060 assumed 8GB → 3B-class VLM default, 7B only if benchmarked |
+
+Core deps: NumPy, Pillow, PyYAML, OpenCV-headless (bundles its own decoder —
+no system ffmpeg needed). Optional extras: `[ml]`, `[web]`, `[dev]`.
+
+## Verified so far (evidence, not vibes)
+
+- **Synthetic demo** (`demo` command): boring walk-by **4** < background burst
+  **35** < loiter-close **41**.
+- **Public 2019 Tesla sample set** (local only, see below): decoded fine
+  (1280×960, ~59s); all 3 events scored 89–99 REVIEW because inspection showed
+  they are **driving** Dashcam clips, not parked Sentry. Validated plumbing +
+  old-format compat (timestamp-suffixed camera names, multi-segment events).
+- **HuggingFace surveillance clips** (UCF-Crime via HF, local only), detector
+  ON (CPU YOLO11n): Fighting023 **81 REVIEW**, Stealing095 **32 BRIEF LOOK**,
+  Burglary081 **26** / Vandalism032 **26** likely_boring. Lesson: brief/small
+  stealthy interactions are the weak spot — motion-only misses them.
+- **Web UI live smoke:** queue/API 200, video HTTP `206` range streaming,
+  detail page with 4 synced `<video>` elements, feedback round-trip to DB.
+- **Scrub before first public push:** custom pattern scan + `detect-secrets`
+  → zero secrets in tracked files/history. Commit emails rewritten to
+  `5273676+Timbukto@users.noreply.github.com` (no personal email in history).
+
+## Local-only artifacts (NEVER commit — gitignored, licences unknown/absent)
+
+- `demo_source/`, `demo_output/` — synthetic demo clips + library
+- `sample_data/SentryCam-SampleClips/`, `sample_library/` — 2019 public Tesla
+  samples (no licence stated on GitHub)
+- `sample_data/hf_events/` (+ `provenance.json`), `hf_library/` — HF/UCF-Crime
+  clips (no licence tag on HF)
+- `.venv/`, `*.db`, `yolo*.pt` (weights downloaded to repo root by Ultralytics)
+
+## Bias guardrails (important — do not violate on resume)
+
+Public/HF/Reddit/YouTube clips may be used **only** for decode/detector/UI
+smoke tests and labelled-positive sanity checks. Never tune Sentry thresholds
+on them: they are incident-biased trimmed positives (no boring negatives),
+mostly driving or elevated-CCTV footage at different resolution/geometry
+than a parked car's fisheye cameras. Thresholds are calibrated **only** on
+the owner's real `SentryClips` (Phase 0). Reddit blocks automated access from
+the dev machine (403/captcha/429 across API/web/search) — if the owner pastes
+specific post links, treat them under this same rule. YouTube Sentry content
+is edited compilations (re-encoded, merged cameras) — not pipeline input.
+
+## Environment notes (dev laptop)
+
+- Windows, Python 3.12, `.venv` already created with core + `[web]` + CPU
+  torch/ultralytics installed locally (venv itself is not committed; recreate
+  via `scripts/bootstrap.ps1`).
+- No system ffmpeg and no NVIDIA GPU on this laptop — expected; laptop is
+  dev-only, the 4060 desktop is the production target.
+- **Port 8765 is occupied on this laptop** by another process — use
+  `--port 18765` for `serve` here.
+- GitHub CLI installed via winget (may not be on this shell's PATH — new
+  terminals should see it; otherwise use the full path under
+  `%LOCALAPPDATA%\Microsoft\WinGet\Packages\GitHub.cli_*\bin\gh.exe`).
+  Already authenticated as `Timbukto` (keyring) — do not re-login.
+- This clone's repo-local commit email is the noreply address. **On any fresh
+  clone (desktop), set it before committing:**
+  `git config user.email "5273676+Timbukto@users.noreply.github.com"`
+
+## Resume checklist (when the thumbstick is available)
+
+1. Eject the USB in the Tesla UI, plug into the PC, note its drive letter.
+2. Ingest + analyse + report (copy-first; put the stick back in the car as
+   soon as the copy finishes — analysis runs on the local copy):
+
+   ```powershell
+   .\.venv\Scripts\python -m tesla_sentry_ai pipeline --source "<USB>:\TeslaDashcam" --library C:\SentryLibrary --config configs\laptop.yaml
+   ```
+
+3. Serve the UI and label ~20 diverse real events (day/night, walkers,
+   own arrivals, close loitering, background incidents, rain):
+
+   ```powershell
+   .\.venv\Scripts\python -m tesla_sentry_ai serve --library C:\SentryLibrary --port 18765
+   ```
+
+   Mark interesting/boring/unsure + notes in the UI (or CLI `feedback`).
+4. Measure: any "interesting" labelled events landing in likely_boring =
+   false negatives (the key metric); processing time per event. Tune
+   thresholds / sampling / detector weights in `configs/*.yaml` +
+   `analyze.py` **based only on these clips**, then `analyze --force` +
+   `report` and re-check. Hypothesis to test (from HF smoke test): brief
+   very-close person presence should weigh more.
+5. Desktop (RTX 4060): clone from GitHub, `bootstrap.ps1 -WithML -WithWeb`,
+   `doctor --config configs\desktop-4060.yaml`, set the noreply commit email
+   (above), run detector on GPU, benchmark; optionally install Ollama +
+   `qwen2.5vl:3b`, enable VLM in a gitignored `configs/local.yaml`, compare
+   vs labels before trusting its summaries.
+6. Commit/push only code/config/docs (`git status` must show no clips/DBs);
+   re-run the secret scrub before any push containing new files.
+
+## Still open / undecided
+
+- Final tier thresholds (Phase 0 output)
+- VLM model on 8GB VRAM (3B default vs benchmarked 7B)
+- Two-stick rotation (one in car while other processes) — optional workflow
+  upgrade if the owner forgets to reinsert often
+- Owner-vs-stranger distinction: not attempted (no face recognition, by design)
