@@ -1,0 +1,357 @@
+"""Per-event analysis: sampled frames -> motion/detection features -> score.
+
+Pure scoring helpers (no OpenCV import) are unit-tested directly; the
+heavy lifting (decoding, optional YOLO) happens in ``analyze_event``.
+Nothing here ever deletes or moves source footage.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Optional
+
+from . import db, media
+
+# COCO ids treated as "someone/something near the car" for detector boosts.
+INTERESTING_LABELS = {
+    "person", "bicycle", "car", "motorcycle", "bus", "truck",
+    "dog", "cat", "horse",
+}
+
+
+def _clamp01(x: float) -> float:
+    return max(0.0, min(1.0, x))
+
+
+def camera_motion_score(metrics: dict[str, Any]) -> float:
+    """0..100 for one camera's sampled motion metrics."""
+    if not metrics or int(metrics.get("samples") or 0) == 0:
+        return 0.0
+    # Denominators are tuned for frame-to-frame diffs at ~5fps motion sampling.
+    return (
+        40.0 * _clamp01(float(metrics.get("peak_diff") or 0.0) / 15.0)
+        + 30.0 * _clamp01(float(metrics.get("mean_diff") or 0.0) / 3.0)
+        + 20.0 * float(metrics.get("active_ratio") or 0.0)
+        + 10.0 * _clamp01(float(metrics.get("max_pct_changed") or 0.0) / 60.0)
+    )
+
+
+def score_motion(camera_metrics: dict[str, dict[str, Any]]) -> float:
+    """Combine per-camera scores: a single hot camera should rank high."""
+    scores = [camera_motion_score(m) for m in camera_metrics.values()]
+    if not scores:
+        return 0.0
+    return _clamp01((0.75 * max(scores) + 0.25 * (sum(scores) / len(scores))) / 100.0) * 100.0
+
+
+def summarize_camera(samples: list[dict[str, Any]]) -> dict[str, Any]:
+    diffs = [float(s.get("mean_diff") or 0.0) for s in samples]
+    pcts = [float(s.get("pct_changed") or 0.0) for s in samples]
+    if not diffs:
+        return {"samples": 0, "mean_diff": 0.0, "peak_diff": 0.0,
+                "active_ratio": 0.0, "max_pct_changed": 0.0}
+    active = sum(1 for d in diffs if d > 0.8)
+    return {
+        "samples": len(diffs),
+        "mean_diff": round(sum(diffs) / len(diffs), 3),
+        "peak_diff": round(max(diffs), 3),
+        "active_ratio": round(active / len(diffs), 3),
+        "max_pct_changed": round(max(pcts) if pcts else 0.0, 2),
+    }
+
+
+def detector_boost(features: dict[str, Any]) -> float:
+    """0..45 points from person/vehicle detection features."""
+    if not features:
+        return 0.0
+    boost = (
+        18.0 * _clamp01(float(features.get("max_area_fraction") or 0.0) / 0.25)
+        + 12.0 * float(features.get("person_sample_ratio") or 0.0)
+        + 15.0 * _clamp01(float(features.get("longest_streak_samples") or 0) / 8.0)
+    )
+    return min(45.0, boost)
+
+
+def tier_for_score(score: float, config: dict) -> str:
+    a = config.get("analysis") or {}
+    if score >= float(a.get("review_threshold") or 55.0):
+        return "review"
+    if score >= float(a.get("brief_threshold") or 30.0):
+        return "brief_look"
+    return "likely_boring"
+
+
+class YoloDetector:
+    """Lazy Ultralytics wrapper. Unavailable -> caller falls back to motion."""
+
+    def __init__(self, model: str, device: str = "auto", conf: float = 0.35) -> None:
+        from ultralytics import YOLO  # imported lazily; heavy + optional
+
+        self.model = YOLO(model)
+        self.device = device
+        self.conf = conf
+
+    def detect(self, frame) -> list[dict[str, Any]]:
+        device = self.device
+        if device == "auto":
+            device = None  # ultralytics picks GPU if present
+        results = self.model.predict(frame, conf=self.conf, device=device, verbose=False)
+        out: list[dict[str, Any]] = []
+        for r in results:
+            names = getattr(r, "names", {}) or {}
+            boxes = getattr(r, "boxes", None)
+            if boxes is None:
+                continue
+            h, w = frame.shape[:2]
+            for box in boxes:
+                cls_id = int(box.cls[0]) if len(box.cls) else -1
+                label = str(names.get(cls_id, cls_id)).lower()
+                if label not in INTERESTING_LABELS:
+                    continue
+                x1, y1, x2, y2 = [float(v) for v in box.xyxy[0]]
+                area = max(0.0, (x2 - x1) * (y2 - y1)) / float(w * h) if w and h else 0.0
+                out.append({
+                    "label": label,
+                    "conf": float(box.conf[0]) if len(box.conf) else 0.0,
+                    "area_fraction": round(area, 4),
+                })
+        return out
+
+
+def build_detector(config: dict) -> tuple[Optional[YoloDetector], Optional[str]]:
+    cfg = config.get("detector") or {}
+    if not cfg.get("enabled"):
+        return None, None
+    try:
+        det = YoloDetector(
+            model=str(cfg.get("model") or "yolo11n.pt"),
+            device=str(cfg.get("device") or "auto"),
+            conf=float(cfg.get("conf") or 0.35),
+        )
+        return det, None
+    except Exception as exc:  # missing ultralytics / model download failed...
+        return None, f"detector unavailable, motion-only fallback: {exc}"
+
+
+def _detector_features(per_camera_detections: dict[str, list[list[dict]]]) -> dict[str, Any]:
+    person_samples = 0
+    total_samples = 0
+    max_area = 0.0
+    longest_streak = 0
+    by_label: dict[str, int] = {}
+    for cam, per_frame in per_camera_detections.items():
+        streak = 0
+        for dets in per_frame:
+            total_samples += 1
+            persons = [d for d in dets if d["label"] == "person"]
+            if persons:
+                person_samples += 1
+                streak += 1
+                longest_streak = max(longest_streak, streak)
+                for d in persons:
+                    by_label[d["label"]] = by_label.get(d["label"], 0) + 1
+                    max_area = max(max_area, float(d["area_fraction"]))
+            else:
+                streak = 0
+                for d in dets:
+                    by_label[d["label"]] = by_label.get(d["label"], 0) + 1
+                    max_area = max(max_area, float(d["area_fraction"]))
+    return {
+        "samples_with_person": person_samples,
+        "total_samples": total_samples,
+        "person_sample_ratio": round(person_samples / total_samples, 3) if total_samples else 0.0,
+        "max_area_fraction": round(max_area, 4),
+        "longest_streak_samples": longest_streak,
+        "counts_by_label": by_label,
+    }
+
+
+def build_reasons(
+    camera_metrics: dict[str, dict[str, Any]],
+    det_features: dict[str, Any],
+    notes: list[str],
+) -> list[str]:
+    reasons: list[str] = []
+    for cam, m in sorted(camera_metrics.items()):
+        if int(m.get("samples") or 0) == 0:
+            continue
+        if float(m.get("active_ratio") or 0) >= 0.5:
+            reasons.append(
+                f"Sustained motion in {cam} camera "
+                f"(activity in {int(round(float(m['active_ratio']) * 100))}% of sampled frames)"
+            )
+        if float(m.get("peak_diff") or 0) >= 5.0:
+            reasons.append(
+                f"Large sudden change in {cam} camera "
+                f"(peak frame change {float(m['peak_diff']):.1f})"
+            )
+        if float(m.get("max_pct_changed") or 0) >= 25.0:
+            reasons.append(
+                f"Big area movement in {cam} camera "
+                f"({float(m['max_pct_changed']):.0f}% of frame changed at peak)"
+            )
+    if det_features:
+        if det_features.get("samples_with_person"):
+            reasons.append(
+                f"Person detected in {det_features['samples_with_person']} sampled frame(s)"
+            )
+        if float(det_features.get("max_area_fraction") or 0) >= 0.08:
+            reasons.append(
+                f"Something large/close to a camera "
+                f"(largest detected box ~{float(det_features['max_area_fraction']) * 100:.0f}% of frame)"
+            )
+        if int(det_features.get("longest_streak_samples") or 0) >= 4:
+            reasons.append(
+                "Person present across consecutive sampled frames — check for loitering/proximity"
+            )
+    if camera_metrics:
+        hot_cam, hot = max(
+            camera_metrics.items(),
+            key=lambda kv: float(kv[1].get("peak_diff") or 0.0),
+        )
+        if float(hot.get("peak_diff") or 0) >= 2.5 and not any(
+            "sudden change" in r for r in reasons
+        ):
+            reasons.append(
+                f"Noticeable motion spike in {hot_cam} camera "
+                f"(peak frame change {float(hot['peak_diff']):.1f}, "
+                f"up to {float(hot.get('max_pct_changed') or 0):.0f}% of frame changed)"
+            )
+    reasons.extend(notes)
+    if not reasons:
+        reasons.append("Little motion detected in any camera — likely a quiet pass-by")
+    return reasons
+
+
+def analyze_event(
+    event: Any,
+    files: list[Any],
+    library: Path,
+    config: dict,
+    detector: Optional[YoloDetector] = None,
+    detector_note: Optional[str] = None,
+    vlm_backend: Any = None,
+) -> dict[str, Any]:
+    a = config.get("analysis") or {}
+    interval = float(a.get("sample_interval_sec") or 2.0)
+    max_frames = int(a.get("max_frames_per_camera") or 40)
+
+    out_dir = Path(library) / "analysis" / f"event-{event['id']}"
+    camera_metrics: dict[str, dict[str, Any]] = {}
+    per_camera_detections: dict[str, list[list[dict]]] = {}
+    contact_sheets: dict[str, str] = {}
+    probes: dict[str, Any] = {}
+    notes: list[str] = []
+    if detector_note:
+        notes.append(detector_note)
+
+    for f in files:
+        path = Path(f["library_path"]) if f["library_path"] else Path(f["source_path"] or "")
+        cam = f["camera"]
+        if not path.is_file():
+            notes.append(f"{cam}: video file missing at {path}")
+            camera_metrics[cam] = {"samples": 0}
+            continue
+        try:
+            samples, probe = media.sample_frames(path, interval, max_frames)
+        except RuntimeError as exc:
+            notes.append(str(exc))
+            samples, probe = [], {"ok": False}
+        probes[cam] = {k: v for k, v in probe.items() if k != "ok"}
+        camera_metrics[cam] = summarize_camera(samples)
+        kept = [s for s in samples if s.get("frame") is not None]
+        if detector is not None and kept:
+            per_camera_detections[cam] = [detector.detect(s["frame"]) for s in kept]
+        sheet = media.make_contact_sheet(
+            samples, out_dir / f"contact_{cam}.jpg", title=f"event {event['id']} · {cam}"
+        )
+        if sheet:
+            contact_sheets[cam] = str(sheet)
+
+    motion = score_motion(camera_metrics)
+    det_features = _detector_features(per_camera_detections) if per_camera_detections else {}
+    boost = detector_boost(det_features)
+    score = motion if not det_features else min(100.0, motion * 0.6 + boost)
+
+    reasons = build_reasons(camera_metrics, det_features, notes)
+    metrics = {
+        "cameras": camera_metrics,
+        "probes": probes,
+        "motion_score": round(motion, 2),
+        "detector_boost": round(boost, 2),
+        "detector": det_features,
+        "contact_sheets": contact_sheets,
+    }
+
+    vlm_result = None
+    vlm_cfg = config.get("vlm") or {}
+    if (
+        vlm_backend is not None
+        and vlm_cfg.get("enabled")
+        and score >= float(vlm_cfg.get("min_score_to_review") or 30.0)
+        and contact_sheets
+    ):
+        sheets = [Path(p) for p in list(contact_sheets.values())[: int(vlm_cfg.get("max_images") or 4)]]
+        try:
+            vlm_result = vlm_backend.review(sheets, {
+                "event": event["name"],
+                "motion_score": round(motion, 2),
+                "detector_boost": round(boost, 2),
+                "cameras": camera_metrics,
+            })
+            if vlm_result and vlm_result.get("summary"):
+                reasons.insert(0, f"VLM: {vlm_result['summary']}")
+        except Exception as exc:
+            vlm_result = {"error": str(exc)}
+            reasons.append(f"VLM pass failed (score kept as-is): {exc}")
+
+    return {
+        "score": round(float(score), 2),
+        "tier": tier_for_score(float(score), config),
+        "reasons": reasons,
+        "metrics": metrics,
+        "vlm": vlm_result,
+        "status": "ok",
+        "error": None,
+    }
+
+
+def analyze_library(
+    library: str | Path,
+    config: dict,
+    db_path: str | Path | None = None,
+    limit: Optional[int] = None,
+    force: bool = False,
+    vlm_backend: Any = None,
+) -> dict[str, Any]:
+    library = Path(library)
+    db_file = Path(db_path) if db_path else db.default_db_path(library)
+    detector, detector_note = build_detector(config)
+
+    stats = {"analysed": 0, "skipped": 0, "errors": [], "detector_note": detector_note}
+    with db.connect(db_file) as conn:
+        db.init_db(conn)
+        events = db.events_needing_analysis(conn, force=force)
+        if limit is not None:
+            events = events[:limit]
+        for event in events:
+            files = db.get_files(conn, int(event["id"]))
+            try:
+                result = analyze_event(
+                    event, files, library, config,
+                    detector=detector, detector_note=detector_note,
+                    vlm_backend=vlm_backend,
+                )
+                db.upsert_analysis(conn, int(event["id"]), result)
+                probes = (result.get("metrics") or {}).get("probes") or {}
+                for f in files:
+                    probe = probes.get(f["camera"])
+                    if probe:
+                        db.update_file_probe(conn, int(f["id"]), probe)
+                stats["analysed"] += 1
+            except Exception as exc:
+                stats["errors"].append(f"event {event['id']} ({event['name']}): {exc}")
+                db.upsert_analysis(conn, int(event["id"]), {
+                    "score": 0.0, "tier": "likely_boring", "reasons": [str(exc)],
+                    "metrics": {}, "vlm": None, "status": "error", "error": str(exc),
+                })
+    return stats

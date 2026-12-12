@@ -1,0 +1,72 @@
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from tesla_sentry_ai import db
+from tesla_sentry_ai.ingest import discover_events, ingest
+
+
+def _make_event(root: Path, name: str, cameras=("front", "left_repeater")) -> Path:
+    d = root / "TeslaDashcam" / "SentryClips" / name
+    d.mkdir(parents=True)
+    for cam in cameras:
+        (d / f"{cam}.mp4").write_bytes(f"fake-video-{cam}".encode())
+    return d
+
+
+class TestIngest(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.td, ignore_errors=True)
+        self.root = Path(self.td)
+        self.source = self.root / "usb"
+        self.library = self.root / "library"
+        _make_event(self.source, "2026-01-01_10-00-00")
+        _make_event(self.source, "2026-01-01_11-00-00", cameras=("front", "back"))
+
+    def test_discover_from_drive_root(self):
+        events = discover_events(self.source)
+        self.assertEqual(len(events), 2)
+
+    def test_copy_ingest_and_idempotency(self):
+        stats = ingest(self.source, self.library, mode="copy")
+        self.assertEqual(stats["events_new"], 2)
+        self.assertEqual(stats["events_seen"], 2)
+        self.assertEqual(stats["files_copied"], 4)
+        self.assertEqual(stats["errors"], [])
+
+        copied = self.library / "events" / "2026-01-01_10-00-00" / "front.mp4"
+        self.assertTrue(copied.is_file())
+        self.assertEqual(copied.read_bytes(), b"fake-video-front")
+
+        # second run: everything skipped, source untouched
+        stats2 = ingest(self.source, self.library, mode="copy")
+        self.assertEqual(stats2["events_new"], 0)
+        self.assertEqual(stats2["events_skipped"], 2)
+        self.assertEqual(stats2["files_copied"], 0)
+
+    def test_reference_mode_does_not_copy(self):
+        stats = ingest(self.source, self.library, mode="reference")
+        self.assertEqual(stats["events_new"], 2)
+        self.assertEqual(stats["files_copied"], 0)
+        self.assertFalse((self.library / "events").exists())
+
+        with db.connect(db.default_db_path(self.library)) as conn:
+            rows = db.list_events(conn)
+            self.assertEqual(len(rows), 2)
+            files = db.get_files(conn, int(rows[0]["id"]))
+            self.assertTrue(all(f["library_path"] == f["source_path"] for f in files))
+
+    def test_source_never_modified(self):
+        before = {
+            p: p.read_bytes()
+            for p in self.source.rglob("*.mp4")
+        }
+        ingest(self.source, self.library, mode="copy")
+        after = {p: p.read_bytes() for p in self.source.rglob("*.mp4")}
+        self.assertEqual(before, after)
+
+
+if __name__ == "__main__":
+    unittest.main()

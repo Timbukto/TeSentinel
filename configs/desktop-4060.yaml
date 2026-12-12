@@ -1,0 +1,25 @@
+# Production profile — gaming desktop with RTX 4060 (8GB VRAM assumed;
+# `doctor` verifies). GPU detection + optional local VLM on survivors only.
+analysis:
+  sample_interval_sec: 1.0
+  max_frames_per_camera: 80
+  review_threshold: 55.0
+  brief_threshold: 30.0
+
+detector:
+  enabled: true
+  model: yolo11s.pt     # downloaded by ultralytics on first use / bootstrap
+  device: auto          # cuda if available, else cpu
+  conf: 0.35
+
+vlm:
+  enabled: false        # turn on after installing Ollama + a 3B-class vision model
+  backend: ollama
+  base_url: http://localhost:11434
+  model: qwen2.5vl:3b   # 8GB-safe default; benchmark 7B-class before adopting
+  timeout_sec: 180
+  min_score_to_review: 30.0
+  max_images: 4
+
+ingest:
+  mode: copy

@@ -1,0 +1,25 @@
+# Development profile — runs on a modest laptop with no GPU.
+# Motion-only triage; enough to test the pipeline end-to-end.
+analysis:
+  sample_interval_sec: 2.0
+  max_frames_per_camera: 40
+  review_threshold: 55.0
+  brief_threshold: 30.0
+
+detector:
+  enabled: false        # motion-only on the laptop
+  model: yolo11n.pt
+  device: cpu
+  conf: 0.35
+
+vlm:
+  enabled: false
+  backend: ollama       # used on desktop profile once Ollama + model exist
+  base_url: http://localhost:11434
+  model: qwen2.5vl:3b
+  timeout_sec: 120
+  min_score_to_review: 30.0
+  max_images: 4
+
+ingest:
+  mode: copy
