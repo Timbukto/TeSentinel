@@ -1,0 +1,118 @@
+import importlib.util
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from tesla_sentry_ai import db
+from tesla_sentry_ai.ingest import ingest
+
+WEB_AVAILABLE = importlib.util.find_spec("fastapi") is not None
+
+
+@unittest.skipUnless(WEB_AVAILABLE, "fastapi not installed (pip install -e '.[web]')")
+class TestWebUi(unittest.TestCase):
+    def setUp(self):
+        from fastapi.testclient import TestClient
+
+        from tesla_sentry_ai.webapp import create_app
+
+        self.td = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.td, ignore_errors=True)
+        root = Path(self.td)
+        source = root / "usb"
+        ev = source / "TeslaDashcam" / "SentryClips" / "2026-01-01_10-00-00"
+        ev.mkdir(parents=True)
+        (ev / "front.mp4").write_bytes(b"fake-video-bytes")
+        (ev / "left_repeater.mp4").write_bytes(b"fake-left-bytes")
+        self.library = root / "library"
+        ingest(source, self.library, mode="reference")
+
+        # a real (tiny) contact sheet inside the library, as analyze would write
+        sheet_dir = self.library / "analysis" / "event-1"
+        sheet_dir.mkdir(parents=True)
+        sheet = sheet_dir / "contact_front.jpg"
+        sheet.write_bytes(b"jpeg-bytes")
+
+        with db.connect(db.default_db_path(self.library)) as conn:
+            db.init_db(conn)
+            self.event_id = int(db.list_events(conn)[0]["id"])
+            self.file_id = int(db.get_files(conn, self.event_id)[0]["id"])
+            db.upsert_analysis(conn, self.event_id, {
+                "score": 82.0, "tier": "review",
+                "reasons": ["Sustained motion in front camera"],
+                "metrics": {
+                    "cameras": {"front": {"samples": 30, "mean_diff": 4.2,
+                                          "peak_diff": 21.0, "active_ratio": 0.8,
+                                          "max_pct_changed": 45.0}},
+                    "contact_sheets": {"front": str(sheet)},
+                },
+                "vlm": None, "status": "ok", "error": None,
+            })
+
+        self.client = TestClient(create_app(self.library))
+
+    def test_health_and_queue(self):
+        r = self.client.get("/healthz")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["events"], 1)
+
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("2026-01-01_10-00-00", r.text)
+        self.assertIn("REVIEW", r.text)
+
+    def test_api_events(self):
+        r = self.client.get("/api/events")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(data["counts_by_tier"], {"review": 1})
+        self.assertEqual(data["events"][0]["videos"][0]["url"], f"/files/{self.file_id}")
+
+    def test_detail_page_has_sync_player_and_feedback_form(self):
+        r = self.client.get(f"/events/{self.event_id}")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Sustained motion in front camera", r.text)
+        self.assertIn("<video", r.text)
+        self.assertIn("Play all", r.text)
+        self.assertIn('name="verdict"', r.text)
+        self.assertIn("/contact/front", r.text)
+
+    def test_video_and_contact_serving(self):
+        r = self.client.get(f"/files/{self.file_id}")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.content.startswith(b"fake-"))
+
+        r = self.client.get(f"/events/{self.event_id}/contact/front")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.content, b"jpeg-bytes")
+
+    def test_feedback_post_roundtrip(self):
+        r = self.client.post(
+            f"/events/{self.event_id}/feedback",
+            data={"verdict": "boring", "note": "neighbour again"},
+        )
+        self.assertEqual(r.status_code, 200)  # redirect followed to detail page
+        self.assertIn("neighbour again", r.text)
+
+        with db.connect(db.default_db_path(self.library)) as conn:
+            rows = conn.execute(
+                "SELECT verdict, note FROM feedback WHERE event_id = ?",
+                (self.event_id,),
+            ).fetchall()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["verdict"], "boring")
+
+    def test_invalid_verdict_and_missing_event(self):
+        r = self.client.post(
+            f"/events/{self.event_id}/feedback",
+            data={"verdict": "bogus"}, follow_redirects=False,
+        )
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.client.get("/events/99999").status_code, 404)
+        self.assertEqual(self.client.get("/files/99999").status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

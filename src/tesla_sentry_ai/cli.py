@@ -103,6 +103,22 @@ def cmd_demo(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    try:
+        import uvicorn
+    except ImportError:
+        print('Web UI dependencies are missing. Install them with: pip install -e ".[web]"',
+              file=sys.stderr)
+        return 2
+    from .webapp import create_app
+
+    app = create_app(Path(args.library), args.db)
+    print(f"Tesla Sentry AI review UI: http://{args.host}:{args.port}/  (library: {args.library})")
+    print("Local only by default - press Ctrl+C to stop.")
+    uvicorn.run(app, host=args.host, port=args.port)
+    return 0
+
+
 def cmd_feedback(args) -> int:
     library = Path(args.library)
     with db.connect(_db_path(library, args.db)) as conn:
@@ -164,6 +180,13 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--source", default=None, help="where to put synthetic source clips (default: <library-parent>/demo_source)")
     demo.add_argument("--config", default=None)
     demo.set_defaults(func=cmd_demo)
+
+    srv = sub.add_parser("serve", help="start the local web review UI (127.0.0.1 only by default)")
+    srv.add_argument("--library", required=True)
+    srv.add_argument("--db", default=None)
+    srv.add_argument("--host", default="127.0.0.1")
+    srv.add_argument("--port", type=int, default=8765)
+    srv.set_defaults(func=cmd_serve)
 
     fb = sub.add_parser("feedback", help="record interesting/boring feedback for an event")
     fb.add_argument("event", help="event id or unique name substring")

@@ -3,11 +3,13 @@
   Bootstrap Tesla Sentry AI on a fresh Windows machine (laptop or the 4060 desktop).
 .PARAMETER WithML
   Also install the optional ML extras (Ultralytics/PyTorch) — use on the desktop.
+.PARAMETER WithWeb
+  Also install the web UI extras (FastAPI/Uvicorn).
 .EXAMPLE
   .\scripts\bootstrap.ps1
-  .\scripts\bootstrap.ps1 -WithML
+  .\scripts\bootstrap.ps1 -WithML -WithWeb
 #>
-param([switch]$WithML)
+param([switch]$WithML, [switch]$WithWeb)
 
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
@@ -20,9 +22,13 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) {
 $py = ".\.venv\Scripts\python.exe"
 & $py -m pip install --upgrade pip
 
-if ($WithML) {
-    Write-Host "Installing project + ML extras (large download: PyTorch) ..."
-    & $py -m pip install -e ".[ml]"
+$extras = @()
+if ($WithML) { $extras += "ml" }
+if ($WithWeb) { $extras += "web" }
+if ($extras.Count -gt 0) {
+    $spec = ".[" + ($extras -join ",") + "]"
+    Write-Host "Installing project + extras: $spec ..."
+    & $py -m pip install -e "$spec"
 } else {
     Write-Host "Installing project (core only) ..."
     & $py -m pip install -e .
@@ -35,3 +41,4 @@ Write-Host "`nDone. Next steps:"
 Write-Host "  1) Copy configs\desktop-4060.yaml to configs\local.yaml and tweak paths (desktop), or use configs\laptop.yaml (dev)."
 Write-Host "  2) Try the synthetic demo:  $py -m tesla_sentry_ai demo --library demo_output"
 Write-Host "  3) With the real thumbstick:  $py -m tesla_sentry_ai pipeline --source <USB>:\TeslaDashcam --library <library> --config configs\desktop-4060.yaml"
+Write-Host "  4) Web review UI (needs -WithWeb):  $py -m tesla_sentry_ai serve --library <library>"

@@ -22,7 +22,19 @@ multi-segment events, and preferring `SentryClips` over `RecentClips` so
 rolling driving footage can't flood the review queue). Public samples are
 useless for threshold validation: people only upload clips where something
 happened, so there are no boring negatives. Phase 0 on real parked footage
-is still the go/no-go gate before building the web UI.
+is still the go/no-go gate for trusting the tiers.
+
+**Web UI (built night 1, ahead of Phase 0):** Since the owner's thumbstick
+wasn't ready and no legitimate public parked-Sentry sample set exists
+(Reddit blocks automated access from this machine; YouTube clips are edited
+compilations), the local web review UI was built first and tested against
+the synthetic and sample libraries: ranked queue with tier/search filters,
+per-event page with all cameras playing in sync (shared play/pause/seek/
+speed, per-camera toggles), contact sheets, motion metrics, and feedback
+buttons writing to the same DB as the CLI. 23 tests pass; live smoke test
+confirmed HTTP range-streaming of video and the feedback round-trip.
+Phase 0 now mainly tunes thresholds/models on real parked footage — the UI
+reflects re-analysis automatically. See "Web review UI" below.
 
 ## How it works
 
@@ -81,6 +93,29 @@ sudden background burst), runs the full pipeline, and writes
 Original clips are never deleted, moved, or written to by this tool. The
 "likely boring" tier is a ranking suggestion only.
 
+## Web review UI
+
+The CLI pipeline is the engine (ingest/analyse from the thumbstick, batch
+work on the desktop); the web UI is the human review layer over the same
+library database:
+
+```powershell
+.\.venv\Scripts\python -m pip install -e ".[web]"   # once
+.\.venv\Scripts\python -m tesla_sentry_ai serve --library demo_output
+# -> http://127.0.0.1:8765/
+```
+
+- Queue page: tier counts, filter by tier/search, ranked cards with reasons
+- Event page: all camera videos synchronised (play/pause/seek/speed shared,
+  per-camera toggles), contact sheets, camera motion metrics, prev/next
+- Feedback: interesting / boring / unsure + note, stored in the DB (same
+  data as the CLI `feedback` command)
+- `GET /api/events` and `/healthz` for scripting; video served with HTTP
+  range support so seeking is responsive
+
+It binds to `127.0.0.1` by default — your footage never leaves the machine.
+If port 8765 is taken on your PC, pass `--port 18765` (or any free port).
+
 ## Profiles / scaling
 
 Same code, different config — no rewrites to move between machines:
@@ -99,8 +134,9 @@ reports your actual GPU/VRAM and recommends a tier.
 ```powershell
 git clone <this-repo> Tesla_Sentry_AI
 cd Tesla_Sentry_AI
-.\scripts\bootstrap.ps1 -WithML
+.\scripts\bootstrap.ps1 -WithML -WithWeb
 .\.venv\Scripts\python -m tesla_sentry_ai doctor --config configs\desktop-4060.yaml
+.\.venv\Scripts\python -m tesla_sentry_ai serve --library <library>
 ```
 
 Footage does not sync via git (clips, model weights, DBs and outputs are
@@ -122,10 +158,13 @@ or NAS), or just re-ingest from the thumbstick there.
 
 ## Roadmap
 
-- **Phase 0 (next):** Label ~20 real parked Sentry events from the thumbstick,
-  measure recall/false-negative rate and processing speed on the 4060.
-  Go/no-go gate (public sample clips can't substitute — they're driving
-  footage and incident-biased, see smoke-test note above).
+- **Phase 0 (next):** Label ~20 real parked Sentry events from the thumbstick
+  (through the new web UI), measure recall/false-negative rate and processing
+  speed on the 4060, tune thresholds. Go/no-go gate for the tiers (public
+  samples can't substitute — they're driving footage and incident-biased,
+  see smoke-test note above; Reddit's incident clips are likewise
+  positive-only and edited — useful as detector sanity checks if specific
+  post links are supplied, not as threshold validation).
 - Phase 1 polish: per-camera "your car" zones, background-anomaly axis,
   better dwell tracking.
 - Phase 2: enable/test VLM backend on the desktop; compare against labels.
