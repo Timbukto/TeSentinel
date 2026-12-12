@@ -36,6 +36,25 @@ confirmed HTTP range-streaming of video and the feedback round-trip.
 Phase 0 now mainly tunes thresholds/models on real parked footage — the UI
 reflects re-analysis automatically. See "Web review UI" below.
 
+**HuggingFace surveillance smoke test + bias guardrails:** Four small clips
+from `ertiaM/Anomaly_Detection_in_Surveillance_Videos` (UCF-Crime via HF;
+no licence tag on HF — kept local under gitignored `sample_data/`, not
+redistributed) were run through the full pipeline *with the YOLO detector
+enabled on CPU* — the detector integration works end-to-end (no fallback).
+Results: Fighting023 **81 REVIEW**, Stealing095 **32 BRIEF LOOK**,
+Burglary081 **26** and Vandalism032 **26** (both likely_boring) — i.e. 2 of 4
+known anomalies would be missed at current thresholds. Contact-sheet
+inspection shows why: Vandalism032 is two figures interacting with a parked
+car for ~5s of a 22s night-IR clip; Burglary081's person is tiny/far.
+**Guardrail:** these clips were used only for decode/detector/plumbing
+validation and failure-mode discovery. They must not be used to tune
+thresholds: they are trimmed positives (no Normal class in this repack),
+elevated CCTV at 320×240 (not car fisheye at 1280×960), and subjects are far
+smaller in frame than a person at a Tesla repeater camera. The one
+hypothesis carried into Phase 0 is: "brief but very close person presence
+should weigh more" — to be confirmed or rejected on the owner's real
+SentryClips, where close-approach geometry differs.
+
 ## How it works
 
 ```
