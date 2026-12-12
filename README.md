@@ -195,6 +195,11 @@ or NAS), or just re-ingest from the thumbstick there.
 .\.venv\Scripts\python -m unittest discover -s tests -v
 ```
 
+## License
+
+MIT — see [LICENSE](LICENSE). Contributions welcome; by contributing you agree
+your contributions are licensed under MIT.
+
 Core dependencies: NumPy, Pillow, PyYAML, OpenCV (headless; bundles its own
 video decoding, so no system ffmpeg needed). ML extras are optional:
 `pip install -e ".[ml]"`.
