@@ -92,13 +92,39 @@ def discover_events(source: str | Path) -> list[EventSource]:
     # present, prefer it over the whole TeslaCam tree — otherwise rolling
     # Dashcam driving footage (RecentClips) floods the review tier, since
     # a moving car scores "interesting motion" everywhere.
-    search_root = root
-    for cand in (root / "SentryClips", root / "TeslaDashcam" / "SentryClips"):
-        if cand.is_dir():
-            search_root = cand
-            break
+    # Firmware 2026.20+ drives may instead (or also) carry events under
+    # EncryptedClips — directly, or nested as EncryptedClips/SentryClips.
+    # After a decrypt stage those are plain MP4s, so search every Sentry
+    # root that exists; fall back to EncryptedClips, then the whole tree.
+    sentry_roots = [
+        cand for cand in (
+            root / "SentryClips",
+            root / "TeslaCam" / "SentryClips",
+            root / "TeslaDashcam" / "SentryClips",
+            root / "EncryptedClips" / "SentryClips",
+            root / "TeslaCam" / "EncryptedClips" / "SentryClips",
+            root / "TeslaDashcam" / "EncryptedClips" / "SentryClips",
+        ) if cand.is_dir()
+    ]
+    if sentry_roots:
+        search_roots = sentry_roots
+    else:
+        search_roots = [
+            cand for cand in (
+                root / "EncryptedClips",
+                root / "TeslaCam" / "EncryptedClips",
+                root / "TeslaDashcam" / "EncryptedClips",
+            ) if cand.is_dir()
+        ] or [root]
     events: list[EventSource] = []
-    for d in _event_dirs(search_root):
+    seen_dirs: set[Path] = set()
+    event_dirs: list[Path] = []
+    for search_root in search_roots:
+        for d in _event_dirs(search_root):
+            if d not in seen_dirs:
+                seen_dirs.add(d)
+                event_dirs.append(d)
+    for d in sorted(event_dirs):
         vids = sorted(
             f for f in d.iterdir()
             if f.is_file() and f.suffix.lower() in VIDEO_SUFFIXES

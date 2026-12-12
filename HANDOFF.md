@@ -19,12 +19,25 @@ needed to resume without re-deriving it._
 - **Safety invariants:** original footage is never deleted/moved/modified;
   thumbstick is read-only source; footage/DBs/weights are gitignored and
   never committed; web UI binds `127.0.0.1` only.
+- **Reboot checkpoint (2026-12-12):** Option B implemented — 2026.20+
+  encrypted-clip batch decrypt (`decrypt.py`, `decrypt` CLI, `--decrypt`
+  on ingest/pipeline; token only from env/gitignored `.env`). 35 tests
+  pass (incl. synthetic encrypted-container round-trip + mixed
+  plain/encrypted ingest). Not yet exercised against real Tesla clips or
+  the live Tesla key API — that is the first thing to do with the
+  thumbstick (fresh token per batch; see README "Encrypted clips").
+  Machine setup: Python 3.13.17 registered machine-wide (Machine PATH +
+  system `py` launcher; installer kept binaries in the user profile
+  because a per-user install pre-existed), `gh` authenticated as
+  `Timbukto`. Owner was about to reboot after installing game-dev
+  libraries (Blender/Godot etc.) — irrelevant to this project.
 
 ## What exists
 
 | Piece | Where | Notes |
 |---|---|---|
-| Ingest | `src/tesla_sentry_ai/ingest.py` | Finds event folders (prefers `SentryClips` over `RecentClips` driving footage), copies new events only, SQLite fingerprint dedupe, idempotent |
+| Ingest | `src/tesla_sentry_ai/ingest.py` | Finds event folders (prefers `SentryClips` over `RecentClips` driving footage; also searches `EncryptedClips[/SentryClips]` for 2026.20+ drives), copies new events only, SQLite fingerprint dedupe, idempotent |
+| Decrypt | `src/tesla_sentry_ai/decrypt.py`, `decrypt` CLI / `--decrypt` on ingest+pipeline | Batch-decrypts Tesla 2026.20+ encrypted clip containers locally (keys from `dashcam.tesla.com/api/1/decrypt/batch`); token only from env/gitignored `.env` (see `.env.example`); source read-only, output is a separate staging tree. `event.json`/`thumb.png` use an in-car `_CONSOLE` key — not decryptable off-car, not staged |
 | Analyse | `analyze.py`, `media.py` | Sequential decode (~5fps motion), sampled contact sheets, motion scoring; optional YOLO detector (person/vehicle features + boost), optional VLM backend (Ollama, off by default) |
 | Report | `report.py` | Ranked `report.html` + `summary.json` + `review.md`; REVIEW→BRIEF LOOK→LIKELY BORING (collapsed) |
 | Web UI | `webapp.py`, CLI `serve` | FastAPI, localhost only: queue+filters, synced multi-cam playback (play/pause/seek/speed/camera toggles), contact sheets, metrics, feedback POST → same DB as CLI |
@@ -93,6 +106,12 @@ is edited compilations (re-encoded, merged cameras) — not pipeline input.
 ## Resume checklist (when the thumbstick is available)
 
 1. Eject the USB in the Tesla UI, plug into the PC, note its drive letter.
+   If the car is on firmware 2026.20+ with `Encrypt Dashcam Recordings`
+   on, clips are encrypted containers: install `.[decrypt]`, put a fresh
+   `TESLA_DASHCAM_TOKEN` (from dashcam.tesla.com DevTools → Network →
+   `Authorization: Bearer`, account linked at recording time) in the
+   gitignored `.env`, then add `--decrypt` below (or run the standalone
+   `decrypt` command first). Plain/unencrypted drives need none of this.
 2. Ingest + analyse + report (copy-first; put the stick back in the car as
    soon as the copy finishes — analysis runs on the local copy):
 

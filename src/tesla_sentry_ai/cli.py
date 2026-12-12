@@ -1,4 +1,4 @@
-"""Command line entry point: doctor / ingest / analyze / report / demo / pipeline / feedback."""
+"""Command line entry point: doctor / decrypt / ingest / analyze / report / demo / pipeline / feedback."""
 from __future__ import annotations
 
 import argparse
@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, analyze, config as config_mod, db, ingest as ingest_mod
+from . import decrypt as decrypt_mod
 from . import report as report_mod
 from .vlm import build_backend
 
@@ -30,12 +31,59 @@ def cmd_doctor(args) -> int:
     return doctor_main(argv)
 
 
+def _maybe_decrypt(args, cfg: dict, source: str, library: Path) -> tuple[str, bool]:
+    """Stage decrypted clips when --decrypt / config enables it.
+
+    Returns (effective_source, had_errors). The Tesla token is read from the
+    environment / gitignored .env by ``decrypt.load_token`` -- deliberately
+    no --token CLI option (visible in process lists and shell history).
+    """
+    dec_cfg = cfg.get("decrypt") or {}
+    if not (getattr(args, "decrypt", False) or dec_cfg.get("enabled")):
+        return source, False
+    output = (Path(args.decrypt_output) if getattr(args, "decrypt_output", None)
+              else library / "decrypted_source")
+    print("== decrypt (2026.20+ encrypted clips) ==")
+    stats = decrypt_mod.decrypt_tree(
+        source, output,
+        env_file=getattr(args, "env_file", None),
+        batch_size=int(dec_cfg.get("batch_size") or 20),
+        dry_run=bool(getattr(args, "decrypt_dry_run", False)),
+    )
+    print(json.dumps(stats, indent=2))
+    return str(output), bool(stats["errors"])
+
+
+def _decrypt_failed(exc: decrypt_mod.DecryptError) -> int:
+    print(f"error: {exc}", file=sys.stderr)
+    return 2
+
+
+def cmd_decrypt(args) -> int:
+    try:
+        stats = decrypt_mod.decrypt_tree(
+            args.source, args.output,
+            env_file=args.env_file,
+            batch_size=args.batch_size,
+            skip_existing=args.skip_existing,
+            dry_run=args.dry_run,
+        )
+    except decrypt_mod.DecryptError as exc:
+        return _decrypt_failed(exc)
+    print(json.dumps(stats, indent=2))
+    return 1 if stats["errors"] else 0
+
+
 def cmd_ingest(args) -> int:
     cfg = _load(args.config)
     mode = args.mode or (cfg.get("ingest") or {}).get("mode") or "copy"
-    stats = ingest_mod.ingest(args.source, args.library, mode=mode)
+    try:
+        source, decrypt_errors = _maybe_decrypt(args, cfg, args.source, Path(args.library))
+    except decrypt_mod.DecryptError as exc:
+        return _decrypt_failed(exc)
+    stats = ingest_mod.ingest(source, args.library, mode=mode)
     print(json.dumps(stats, indent=2))
-    return 1 if stats["errors"] else 0
+    return 1 if (stats["errors"] or decrypt_errors) else 0
 
 
 def cmd_analyze(args) -> int:
@@ -64,8 +112,12 @@ def cmd_pipeline(args) -> int:
     cfg = _load(args.config)
     library = Path(args.library)
     mode = args.mode or (cfg.get("ingest") or {}).get("mode") or "copy"
+    try:
+        source, decrypt_errors = _maybe_decrypt(args, cfg, args.source, library)
+    except decrypt_mod.DecryptError as exc:
+        return _decrypt_failed(exc)
     print("== ingest ==")
-    stats = ingest_mod.ingest(args.source, library, mode=mode)
+    stats = ingest_mod.ingest(source, library, mode=mode)
     print(json.dumps(stats, indent=2))
     print("== analyze ==")
     astats = analyze.analyze_library(
@@ -77,7 +129,7 @@ def cmd_pipeline(args) -> int:
     result = report_mod.generate(library, db_path=_db_path(library, args.db), out_dir=args.out)
     print(json.dumps(result, indent=2))
     print(f"\nOpen this in your browser:\n  {result['report_html']}")
-    return 1 if (stats["errors"] or astats["errors"]) else 0
+    return 1 if (stats["errors"] or astats["errors"] or decrypt_errors) else 0
 
 
 def cmd_demo(args) -> int:
@@ -143,12 +195,41 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--json", action="store_true")
     d.set_defaults(func=cmd_doctor)
 
+    def add_decrypt_args(p: argparse.ArgumentParser, *, standalone: bool = False) -> None:
+        # No --token on purpose: the Tesla token comes from the environment
+        # or a gitignored .env file (see .env.example), never the CLI.
+        if standalone:
+            p.add_argument("--dry-run", action="store_true",
+                           help="fetch/validate keys but write nothing")
+            p.add_argument("--batch-size", type=int, default=20)
+            p.add_argument("--no-skip-existing", dest="skip_existing",
+                           action="store_false", default=True,
+                           help="re-decrypt/re-copy files that already exist in the output")
+        else:
+            p.add_argument("--decrypt", action="store_true",
+                           help="batch-decrypt 2026.20+ encrypted clips into a staging tree first "
+                                "(token from TESLA_DASHCAM_TOKEN env var or .env)")
+            p.add_argument("--decrypt-output", default=None,
+                           help="staging tree for decrypted clips (default: <library>/decrypted_source)")
+            p.add_argument("--env-file", default=None,
+                           help=".env file holding TESLA_DASHCAM_TOKEN (default: ./.env)")
+        if standalone:
+            p.add_argument("--env-file", default=None,
+                           help=".env file holding TESLA_DASHCAM_TOKEN (default: ./.env)")
+
     ing = sub.add_parser("ingest", help="copy new Sentry events from a USB stick/folder into a library")
     ing.add_argument("--source", required=True, help="drive root, TeslaDashcam folder, SentryClips folder, or one event folder")
     ing.add_argument("--library", required=True, help="local library folder (created if needed)")
     ing.add_argument("--mode", choices=["copy", "reference"], default=None)
     ing.add_argument("--config", default=None)
+    add_decrypt_args(ing)
     ing.set_defaults(func=cmd_ingest)
+
+    dec = sub.add_parser("decrypt", help="batch-decrypt 2026.20+ encrypted clips into a plain-MP4 staging tree")
+    dec.add_argument("--source", required=True, help="drive root, TeslaCam folder, EncryptedClips/SentryClips folder, or one event folder")
+    dec.add_argument("--output", required=True, help="where to write the decrypted tree (separate from --source)")
+    add_decrypt_args(dec, standalone=True)
+    dec.set_defaults(func=cmd_decrypt)
 
     ana = sub.add_parser("analyze", help="run motion/detection scoring over the library")
     ana.add_argument("--library", required=True)
@@ -173,6 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
     pipe.add_argument("--config", default=None)
     pipe.add_argument("--limit", type=int, default=None)
     pipe.add_argument("--force", action="store_true")
+    add_decrypt_args(pipe)
     pipe.set_defaults(func=cmd_pipeline)
 
     demo = sub.add_parser("demo", help="generate synthetic events and run the full pipeline on them")

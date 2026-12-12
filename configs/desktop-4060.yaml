@@ -23,3 +23,7 @@ vlm:
 
 ingest:
   mode: copy
+
+decrypt:
+  enabled: false        # true / --decrypt: batch-decrypt 2026.20+ encrypted clips first (token in .env)
+  batch_size: 20

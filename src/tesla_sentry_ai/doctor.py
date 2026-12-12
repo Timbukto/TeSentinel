@@ -47,15 +47,20 @@ def run_checks(config: dict | None = None) -> dict[str, Any]:
     add("python", "pass" if py >= (3, 11) else "fail",
         f"{platform.python_version()} ({sys.executable})")
 
-    for mod, required in [("cv2", True), ("numpy", True), ("PIL", True),
-                          ("yaml", True), ("ultralytics", False), ("torch", False)]:
+    for mod, required, missing in [
+            ("cv2", True, "available"),
+            ("numpy", True, "available"),
+            ("PIL", True, "available"),
+            ("yaml", True, "available"),
+            ("ultralytics", False, "optional - needed only for GPU detector profile"),
+            ("torch", False, "optional - needed only for GPU detector profile"),
+            ("Crypto", False, 'optional - needed only to decrypt 2026.20+ clips (pip install -e ".[decrypt]")'),
+            ("requests", False, 'optional - needed only to decrypt 2026.20+ clips (pip install -e ".[decrypt]")')]:
         present = importlib.util.find_spec(mod) is not None
         if present:
             add(mod, "pass", "available")
         else:
-            add(mod, "warn" if not required else "fail",
-                "available" if required else "optional - needed only for GPU detector profile")
-
+            add(mod, "warn" if not required else "fail", missing)
     ffmpeg = shutil.which("ffmpeg")
     add("ffmpeg (system)", "pass" if ffmpeg else "warn",
         ffmpeg or "not on PATH (ok: OpenCV bundles its own decoder)")
@@ -82,6 +87,13 @@ def run_checks(config: dict | None = None) -> dict[str, Any]:
             vlm_tier = "3B-class quantized vision model (safe default for 8GB cards)"
         else:
             vlm_tier = "VLM not recommended on this VRAM; detector-only"
+
+    dec_cfg = (config or {}).get("decrypt") or {}
+    if dec_cfg.get("enabled"):
+        missing = [m for m in ("Crypto", "requests") if importlib.util.find_spec(m) is None]
+        add("decrypt config", "warn" if missing else "pass",
+            "enabled, missing extras: " + ", ".join(missing) if missing
+            else "enabled (token must be in env/.env - see .env.example)")
 
     det_cfg = (config or {}).get("detector") or {}
     if det_cfg.get("enabled"):

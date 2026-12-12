@@ -112,6 +112,55 @@ sudden background burst), runs the full pipeline, and writes
 Original clips are never deleted, moved, or written to by this tool. The
 "likely boring" tier is a ranking suggestion only.
 
+## Encrypted clips (firmware 2026.20+)
+
+Since Tesla software **2026.20**, Dashcam/Sentry clips on the USB drive are
+per-file encrypted containers (they keep the `.mp4` name but won't open in
+any player) unless you turn off `Controls > Safety > Encrypt Dashcam
+Recordings` in the car. Each clip's key is held by Tesla and released only
+to the Tesla account linked to the vehicle when the clip was recorded —
+there is no static key or password on the drive to supply.
+
+This repo batch-decrypts locally before ingest (scheme reverse-engineered
+from `dashcam.tesla.com`; see
+[XGxF3/tesla-dashcam-decrypt](https://github.com/XGxF3/tesla-dashcam-decrypt)):
+
+1. Install the extra once: `.\.venv\Scripts\python -m pip install -e ".[decrypt]"`
+2. Get a token: open [dashcam.tesla.com](https://dashcam.tesla.com) in
+   Edge/Chrome, sign in with that Tesla account, press `F12` → Network,
+   drop any encrypted clip onto the page, and copy the value after
+   `Authorization: Bearer` on any `/api/1/` request. Tokens expire —
+   fetch a fresh one per decryption batch, and never commit or share it.
+3. Put it in a **gitignored** `.env` in the working directory
+   (copy `.env.example`): `TESLA_DASHCAM_TOKEN=<value>` —
+   or set the `TESLA_DASHCAM_TOKEN` environment variable. There is
+   deliberately no `--token` CLI flag (it would leak into shell history).
+4. Decrypt a whole drive into a staging tree (source is read-only;
+   relative layout is preserved; plain MP4s are copied through):
+
+   ```powershell
+   .\.venv\Scripts\python -m tesla_sentry_ai decrypt `
+       --source "E:\TeslaCam" --output C:\DecryptedTeslaCam `
+       --dry-run   # optional: validate keys first, write nothing
+   ```
+
+   …or decrypt+ingest+analyse in one pipeline run with `--decrypt`
+   (staging defaults to `<library>\decrypted_source`):
+
+   ```powershell
+   .\.venv\Scripts\python -m tesla_sentry_ai pipeline `
+       --source "E:\TeslaCam" --library C:\SentryLibrary `
+       --config configs\laptop.yaml --decrypt
+   ```
+
+Only clip-header metadata (UUID/VIN/key ids) is sent to Tesla's key
+endpoint; video is decrypted locally and never uploaded. Note that
+`event.json`/`thumb.png` on encrypted events use a separate in-car key
+that never leaves the vehicle, so they are not decryptable off-car
+(reason/thumbnail unavailable) and are not staged — this pipeline does
+not read them. Clips copied while the car was still writing (all-zero
+wrapped-key block) can never be decrypted; re-copy from the stick.
+
 ## Web review UI
 
 The CLI pipeline is the engine (ingest/analyse from the thumbstick, batch

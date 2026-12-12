@@ -5,11 +5,13 @@
   Also install the optional ML extras (Ultralytics/PyTorch) — use on the desktop.
 .PARAMETER WithWeb
   Also install the web UI extras (FastAPI/Uvicorn).
+.PARAMETER WithDecrypt
+  Also install the decrypt extras (pycryptodome/requests) for 2026.20+ encrypted clips.
 .EXAMPLE
   .\scripts\bootstrap.ps1
   .\scripts\bootstrap.ps1 -WithML -WithWeb
 #>
-param([switch]$WithML, [switch]$WithWeb)
+param([switch]$WithML, [switch]$WithWeb, [switch]$WithDecrypt)
 
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
@@ -25,6 +27,7 @@ $py = ".\.venv\Scripts\python.exe"
 $extras = @()
 if ($WithML) { $extras += "ml" }
 if ($WithWeb) { $extras += "web" }
+if ($WithDecrypt) { $extras += "decrypt" }
 if ($extras.Count -gt 0) {
     $spec = ".[" + ($extras -join ",") + "]"
     Write-Host "Installing project + extras: $spec ..."

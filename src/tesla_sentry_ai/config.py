@@ -35,6 +35,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "ingest": {
         "mode": "copy",
     },
+    "decrypt": {
+        # Firmware 2026.20+ clips are encrypted containers; enable to
+        # batch-decrypt into a staging tree before ingest (token from .env).
+        "enabled": False,
+        "batch_size": 20,
+    },
 }
 
 

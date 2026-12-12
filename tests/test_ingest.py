@@ -56,6 +56,26 @@ class TestIngest(unittest.TestCase):
         self.assertEqual(stats2["events_skipped"], 2)
         self.assertEqual(stats2["files_copied"], 0)
 
+    def test_discover_encrypted_clips_nested(self):
+        # 2026.20+ layout after decrypt staging: events under
+        # EncryptedClips/SentryClips (no plain SentryClips present).
+        src = self.root / "usb_enc"
+        d = src / "TeslaDashcam" / "EncryptedClips" / "SentryClips" / "2026-04-01_10-00-00"
+        d.mkdir(parents=True)
+        (d / "2026-04-01_09-59-00-front.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42x")
+        events = discover_events(src)
+        self.assertEqual([e.dir.name for e in events], ["2026-04-01_10-00-00"])
+
+    def test_discover_plain_and_encrypted_sentry_both(self):
+        # Mixed drive: pre-2026.20 plain SentryClips plus decrypted
+        # EncryptedClips/SentryClips - both must be found, Recent excluded.
+        d = (self.source / "TeslaDashcam" / "EncryptedClips" / "SentryClips" /
+             "2026-04-01_10-00-00")
+        d.mkdir(parents=True)
+        (d / "front.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42x")
+        events = discover_events(self.source)
+        self.assertEqual(len(events), 3)
+
     def test_reference_mode_does_not_copy(self):
         stats = ingest(self.source, self.library, mode="reference")
         self.assertEqual(stats["events_new"], 2)
