@@ -6,8 +6,11 @@ Nothing here ever deletes or moves source footage.
 """
 from __future__ import annotations
 
+import gc
+import os
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from . import db, media
 
@@ -330,6 +333,52 @@ def analyze_event(
     }
 
 
+_WORKER_DETECTOR: Optional[YoloDetector] = None
+_WORKER_DETECTOR_NOTE: Optional[str] = None
+
+
+def _init_worker(config: dict, threads_per_worker: int) -> None:
+    """Per-process setup: cap BLAS/OpenCV threads, build this worker's detector."""
+    global _WORKER_DETECTOR, _WORKER_DETECTOR_NOTE
+    os.environ.setdefault("OMP_NUM_THREADS", str(threads_per_worker))
+    os.environ.setdefault("MKL_NUM_THREADS", str(threads_per_worker))
+    try:
+        media._cv2().setNumThreads(threads_per_worker)
+    except Exception:
+        pass
+    try:
+        import torch
+
+        torch.set_num_threads(threads_per_worker)
+    except Exception:
+        pass
+    _WORKER_DETECTOR, _WORKER_DETECTOR_NOTE = build_detector(config)
+
+
+def _analyze_one(payload: dict) -> dict[str, Any]:
+    """Worker entry point: plain dicts in, result dict out (DB stays in parent)."""
+    return analyze_event(
+        payload["event"], payload["files"], Path(payload["library"]),
+        payload["config"], detector=_WORKER_DETECTOR,
+        detector_note=_WORKER_DETECTOR_NOTE, vlm_backend=None,
+    )
+
+
+def _warm_detector_cache(config: dict) -> None:
+    """Build the detector once in the parent so model weights are downloaded
+    before workers spawn (avoids concurrent-download races on the same file)."""
+    det, _note = build_detector(config)
+    del det
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
 def analyze_library(
     library: str | Path,
     config: dict,
@@ -337,36 +386,96 @@ def analyze_library(
     limit: Optional[int] = None,
     force: bool = False,
     vlm_backend: Any = None,
+    workers: Optional[int] = None,
+    progress_cb: Optional[Callable[[int, int, str], None]] = None,
 ) -> dict[str, Any]:
     library = Path(library)
     db_file = Path(db_path) if db_path else db.default_db_path(library)
     detector, detector_note = build_detector(config)
 
-    stats = {"analysed": 0, "skipped": 0, "errors": [], "detector_note": detector_note}
+    if workers is None:
+        workers = int((config.get("analysis") or {}).get("workers") or 1)
+    workers = max(1, int(workers))
+    vlm_active = vlm_backend is not None and bool((config.get("vlm") or {}).get("enabled"))
+    if vlm_active and workers > 1:
+        workers = 1  # VLM backends are not picklable into worker processes
+
+    stats = {
+        "analysed": 0, "skipped": 0, "errors": [],
+        "detector_note": detector_note, "workers": workers,
+    }
+
+    def record(conn, event, files, result) -> None:
+        db.upsert_analysis(conn, int(event["id"]), result)
+        probes = (result.get("metrics") or {}).get("probes") or {}
+        for f in files:
+            probe = probes.get(f["filename"]) or probes.get(f["camera"])
+            if probe:
+                db.update_file_probe(conn, int(f["id"]), probe)
+        stats["analysed"] += 1
+
+    def record_error(conn, event, exc: Exception) -> None:
+        stats["errors"].append(f"event {event['id']} ({event['name']}): {exc}")
+        db.upsert_analysis(conn, int(event["id"]), {
+            "score": 0.0, "tier": "likely_boring", "reasons": [str(exc)],
+            "metrics": {}, "vlm": None, "status": "error", "error": str(exc),
+        })
+
     with db.connect(db_file) as conn:
         db.init_db(conn)
         events = db.events_needing_analysis(conn, force=force)
         if limit is not None:
             events = events[:limit]
+        total = len(events)
+
+        if workers == 1:
+            detector_for_run = detector
+            for done, event in enumerate(events, start=1):
+                files = db.get_files(conn, int(event["id"]))
+                try:
+                    result = analyze_event(
+                        event, files, library, config,
+                        detector=detector_for_run, detector_note=detector_note,
+                        vlm_backend=vlm_backend,
+                    )
+                    record(conn, event, files, result)
+                except Exception as exc:
+                    record_error(conn, event, exc)
+                if progress_cb:
+                    progress_cb(done, total, str(event["name"]))
+            return stats
+
+        # Parallel path: workers decode/detect (own process + own detector),
+        # the parent alone writes the DB as results land.
+        if (config.get("detector") or {}).get("enabled"):
+            _warm_detector_cache(config)
+        payloads = []
+        files_by_id: dict[int, list] = {}
+        events_by_id: dict[int, Any] = {}
         for event in events:
-            files = db.get_files(conn, int(event["id"]))
-            try:
-                result = analyze_event(
-                    event, files, library, config,
-                    detector=detector, detector_note=detector_note,
-                    vlm_backend=vlm_backend,
-                )
-                db.upsert_analysis(conn, int(event["id"]), result)
-                probes = (result.get("metrics") or {}).get("probes") or {}
-                for f in files:
-                    probe = probes.get(f["filename"]) or probes.get(f["camera"])
-                    if probe:
-                        db.update_file_probe(conn, int(f["id"]), probe)
-                stats["analysed"] += 1
-            except Exception as exc:
-                stats["errors"].append(f"event {event['id']} ({event['name']}): {exc}")
-                db.upsert_analysis(conn, int(event["id"]), {
-                    "score": 0.0, "tier": "likely_boring", "reasons": [str(exc)],
-                    "metrics": {}, "vlm": None, "status": "error", "error": str(exc),
-                })
+            files = [dict(f) for f in db.get_files(conn, int(event["id"]))]
+            files_by_id[int(event["id"])] = files
+            events_by_id[int(event["id"])] = event
+            payloads.append({
+                "event": dict(event), "files": files,
+                "library": str(library), "config": config,
+            })
+        threads_per_worker = max(1, (os.cpu_count() or workers) // workers)
+        done = 0
+        with ProcessPoolExecutor(
+            max_workers=workers,
+            initializer=_init_worker,
+            initargs=(config, threads_per_worker),
+        ) as executor:
+            futures = {executor.submit(_analyze_one, p): int(p["event"]["id"]) for p in payloads}
+            for future in as_completed(futures):
+                event_id = futures[future]
+                event, files = events_by_id[event_id], files_by_id[event_id]
+                try:
+                    record(conn, event, files, future.result())
+                except Exception as exc:
+                    record_error(conn, event, exc)
+                done += 1
+                if progress_cb:
+                    progress_cb(done, total, str(event["name"]))
     return stats

@@ -16,6 +16,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_frames_per_camera": 40,
         "review_threshold": 55.0,
         "brief_threshold": 30.0,
+        "workers": 1,
     },
     "detector": {
         "enabled": False,

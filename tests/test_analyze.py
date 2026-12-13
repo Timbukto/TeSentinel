@@ -1,6 +1,11 @@
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
+from tesla_sentry_ai import db
 from tesla_sentry_ai.analyze import (
+    analyze_library,
     camera_motion_score,
     detector_boost,
     score_motion,
@@ -8,6 +13,7 @@ from tesla_sentry_ai.analyze import (
     tier_for_score,
 )
 from tesla_sentry_ai.config import load_config
+from tesla_sentry_ai.ingest import ingest
 
 
 def _samples(diffs):
@@ -50,6 +56,34 @@ class TestScoring(unittest.TestCase):
         }
         self.assertGreaterEqual(detector_boost(feats), 40.0)
         self.assertLessEqual(detector_boost(feats), 45.0)
+
+
+class TestParallelAnalyze(unittest.TestCase):
+    def test_workers_analyse_all_events_and_report_progress(self):
+        td = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, td, ignore_errors=True)
+        root = Path(td)
+        source = root / "usb"
+        for name in ("2026-01-01_10-00-00", "2026-01-01_11-00-00", "2026-01-01_12-00-00"):
+            ev = source / "TeslaDashcam" / "SentryClips" / name
+            ev.mkdir(parents=True)
+            (ev / "front.mp4").write_bytes(b"not a real video")
+        library = root / "library"
+        ingest(source, library, mode="reference")
+
+        progress: list[tuple[int, int]] = []
+        stats = analyze_library(
+            library, load_config(None), workers=2,
+            progress_cb=lambda done, total, name: progress.append((done, total)),
+        )
+        self.assertEqual(stats["analysed"], 3)
+        self.assertEqual(stats["errors"], [])
+        self.assertEqual(stats["workers"], 2)
+        self.assertEqual(sorted(p[0] for p in progress), [1, 2, 3])
+
+        with db.connect(db.default_db_path(library)) as conn:
+            rows = conn.execute("SELECT COUNT(*) AS n FROM analyses").fetchone()
+            self.assertEqual(int(rows["n"]), 3)
 
 
 if __name__ == "__main__":

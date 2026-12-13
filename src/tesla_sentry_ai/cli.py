@@ -86,6 +86,10 @@ def cmd_ingest(args) -> int:
     return 1 if (stats["errors"] or decrypt_errors) else 0
 
 
+def _progress(done: int, total: int, name: str) -> None:
+    print(f"[analyze] {done}/{total} {name}", file=sys.stderr, flush=True)
+
+
 def cmd_analyze(args) -> int:
     cfg = _load(args.config)
     library = Path(args.library)
@@ -95,6 +99,8 @@ def cmd_analyze(args) -> int:
         db_path=_db_path(library, args.db),
         limit=args.limit, force=args.force,
         vlm_backend=backend,
+        workers=args.workers,
+        progress_cb=_progress,
     )
     print(json.dumps(stats, indent=2, default=str))
     return 1 if stats["errors"] else 0
@@ -123,6 +129,7 @@ def cmd_pipeline(args) -> int:
     astats = analyze.analyze_library(
         library, cfg, db_path=_db_path(library, args.db),
         limit=args.limit, force=args.force, vlm_backend=build_backend(cfg),
+        workers=args.workers, progress_cb=_progress,
     )
     print(json.dumps(astats, indent=2, default=str))
     print("== report ==")
@@ -236,6 +243,8 @@ def build_parser() -> argparse.ArgumentParser:
     ana.add_argument("--db", default=None)
     ana.add_argument("--config", default=None)
     ana.add_argument("--limit", type=int, default=None)
+    ana.add_argument("--workers", type=int, default=None,
+                     help="parallel analysis workers (default: analysis.workers from config, else 1)")
     ana.add_argument("--force", action="store_true", help="re-analyse already-analysed events")
     ana.set_defaults(func=cmd_analyze)
 
@@ -253,6 +262,8 @@ def build_parser() -> argparse.ArgumentParser:
     pipe.add_argument("--out", default=None)
     pipe.add_argument("--config", default=None)
     pipe.add_argument("--limit", type=int, default=None)
+    pipe.add_argument("--workers", type=int, default=None,
+                      help="parallel analysis workers (default: analysis.workers from config, else 1)")
     pipe.add_argument("--force", action="store_true")
     add_decrypt_args(pipe)
     pipe.set_defaults(func=cmd_pipeline)

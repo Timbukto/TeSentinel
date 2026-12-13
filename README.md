@@ -193,6 +193,15 @@ Same code, different config — no rewrites to move between machines:
 | `configs/laptop.yaml` | Dev laptop (current) | Motion only | Off |
 | `configs/desktop-4060.yaml` | Gaming desktop, RTX 4060 8GB | YOLO11s on GPU (`-WithML`) | Ollama backend, 3B-class vision model (off until you install Ollama + model) |
 
+Analysis can run **in parallel across events** with `analysis.workers`
+in the profile (or `--workers N` on `analyse`/`pipeline`): worker
+processes decode/detect concurrently (each with its own detector
+instance; OpenCV/torch threads are split across workers), while the
+parent process alone writes the database. The desktop profile uses
+4 workers; progress is printed to stderr as `event <n>/<total>`.
+Note YOLO itself adds inference cost — it improves scoring features,
+it does not speed up the decode-bound analysis.
+
 The 4060's 8GB VRAM is the VLM constraint: a quantized 3B-class model is the
 safe default; treat 7B-class as a benchmark-it-first stretch goal. `doctor`
 reports your actual GPU/VRAM and recommends a tier.

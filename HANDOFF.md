@@ -38,7 +38,7 @@ needed to resume without re-deriving it._
 |---|---|---|
 | Ingest | `src/tesla_sentry_ai/ingest.py` | Finds event folders (prefers `SentryClips` over `RecentClips` driving footage; also searches `EncryptedClips[/SentryClips]` for 2026.20+ drives), copies new events only, SQLite fingerprint dedupe, idempotent |
 | Decrypt | `src/tesla_sentry_ai/decrypt.py`, `decrypt` CLI / `--decrypt` on ingest+pipeline | Batch-decrypts Tesla 2026.20+ encrypted clip containers locally (keys from `dashcam.tesla.com/api/1/decrypt/batch`); token only from env/gitignored `.env` (see `.env.example`); source read-only, output is a separate staging tree. `event.json`/`thumb.png` use an in-car `_CONSOLE` key — not decryptable off-car, not staged |
-| Analyse | `analyze.py`, `media.py` | Sequential decode (~5fps motion), sampled contact sheets, motion scoring; optional YOLO detector (person/vehicle features + boost), optional VLM backend (Ollama, off by default) |
+| Analyse | `analyze.py`, `media.py` | Sequential decode (~5fps motion), sampled contact sheets, motion scoring; optional YOLO detector (person/vehicle features + boost), optional VLM backend (Ollama, off by default). Parallel across events via `analysis.workers`/`--workers` (worker processes decode+detect, parent owns DB writes; desktop profile = 4) |
 | Report | `report.py` | Ranked `report.html` + `summary.json` + `review.md`; REVIEW→BRIEF LOOK→LIKELY BORING (collapsed) |
 | Web UI | `webapp.py`, CLI `serve` | FastAPI, localhost only: queue+filters, synced multi-cam playback (play/pause/seek/speed/camera toggles), contact sheets, metrics, feedback POST → same DB as CLI |
 | Doctor/bootstrap | `doctor.py`, `scripts/bootstrap.ps1` | Detects Python/deps/GPU/VRAM, recommends profile; `-WithML -WithWeb` for desktop |
@@ -73,6 +73,19 @@ no system ffmpeg needed). Optional extras: `[ml]`, `[web]`, `[dev]`.
 - `sample_data/hf_events/` (+ `provenance.json`), `hf_library/` — HF/UCF-Crime
   clips (no licence tag on HF)
 - `.venv/`, `*.db`, `yolo*.pt` (weights downloaded to repo root by Ultralytics)
+
+## Scope rule (owner instruction, 2026-12-12)
+
+- **Parked Sentry footage is the scope. Driving Dashcam footage
+  (`RecentClips`, 1,086 files / 42.9 GB on the real stick) is out of
+  scope** — do not decrypt, ingest, or spend analysis time on it. The
+  owner already knows if recent driving was problem-free.
+- **Accident edge case:** if the owner reports an actual accident, they
+  will ask to single out that Dashcam clip on demand. That clip lands in
+  `EncryptedClips/SavedClips/<event>/` on a 2026.20+ car — decrypt just
+  that one event folder (fresh token if needed), then ingest that single
+  event folder (`--source <event-folder>`). Do not bulk-decrypt
+  `RecentClips`/`SavedClips` for this.
 
 ## Bias guardrails (important — do not violate on resume)
 

@@ -5,6 +5,7 @@ analysis:
   max_frames_per_camera: 80
   review_threshold: 55.0
   brief_threshold: 30.0
+  workers: 4             # parallel event workers (each builds its own GPU detector; CPU threads split across workers)
 
 detector:
   enabled: true
