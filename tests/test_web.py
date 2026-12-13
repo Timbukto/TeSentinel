@@ -178,6 +178,7 @@ class TestWebUi(unittest.TestCase):
         from tesla_sentry_ai.webapp import (
             _best_tile_index,
             _bulk_eligible,
+            _sheet_tile_height,
             _camera_person_reasons,
             _display_reasons,
             _guidance_reasons,
@@ -196,6 +197,10 @@ class TestWebUi(unittest.TestCase):
         self.assertEqual(_best_tile_index(tiles), 2)
         self.assertEqual(_best_tile_index([]), -1)
         self.assertEqual(_best_tile_index(tiles[:1]), 0)
+
+        # Exact two-step truncation (1448x938 -> 480x310 -> 320x206), no drift.
+        self.assertEqual(_sheet_tile_height(1448, 938), 206)
+        self.assertEqual(_sheet_tile_height(1280, 960), 240)
 
         self.assertTrue(_is_reanalysed({"metrics": {"series": {"front": [[0, 1, 2]]}}}))
         self.assertFalse(_is_reanalysed({"metrics": {"series": {}}}))

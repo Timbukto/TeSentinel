@@ -552,6 +552,15 @@ def _best_tile_index(gray_tiles: list) -> int:
     return int(max(range(len(scores)), key=lambda i: scores[i]))
 
 
+def _sheet_tile_height(frame_w: int, frame_h: int) -> int:
+    """Exact tile height in a contact sheet: media.make_contact_sheet
+    resizes frames 480px then 320px wide, truncating at each step — a
+    single rounded scale drifts ~1px/row and misaligns tile crops."""
+    w1 = 480 if frame_w > 480 else frame_w
+    h1 = int(frame_h * 480 / frame_w) if frame_w > 480 else frame_h
+    return int(h1 * 320 / w1) if w1 > 320 else h1
+
+
 def _ensure_best_frame(sheet_path: Path, out_path: Path,
                        aspect_w: int, aspect_h: int) -> Path:
     """Crop the most-changed tile out of a contact sheet as the hero frame.
@@ -571,7 +580,7 @@ def _ensure_best_frame(sheet_path: Path, out_path: Path,
         img = Image.open(sheet_path).convert("RGB")
         cols = 3
         tile_w = img.width // cols
-        tile_h = max(10, int(round(tile_w * aspect_h / max(1, aspect_w))))
+        tile_h = max(10, _sheet_tile_height(aspect_w, aspect_h))
         cell_h = tile_h + 22
         rows = max(1, round(img.height / cell_h))
         gray_tiles: list = []
