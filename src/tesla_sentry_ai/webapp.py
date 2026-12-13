@@ -456,6 +456,52 @@ def _bulk_eligible(e: dict[str, Any], labelled_events: list[dict[str, Any]]) -> 
     return True
 
 
+def _camera_person_reasons(metrics: Any) -> list[str]:
+    """Per-camera person reasons derived from stored detection series.
+
+    Older analyses only stored a global detector aggregate; the per-camera
+    series persisted by newer runs lets the UI name the exact angle(s)
+    where a person appeared, without re-decoding any footage.
+    """
+    dets = ((metrics or {}).get("detections") or {})
+    out: list[tuple[int, float, str]] = []
+    for cam, series in dets.items():
+        person_rows = [r for r in (series or [])
+                       if isinstance(r, (list, tuple)) and len(r) >= 2 and float(r[1]) > 0]
+        if not person_rows:
+            continue
+        streak = best = 0
+        for r in series or []:
+            if isinstance(r, (list, tuple)) and len(r) >= 2 and float(r[1]) > 0:
+                streak += 1
+                best = max(best, streak)
+            else:
+                streak = 0
+        max_area = max(float(r[1]) for r in person_rows)
+        label = CAMERA_LABELS.get(cam, cam)
+        out.append((
+            len(person_rows), max_area,
+            f"Person in {label} camera in {len(person_rows)} sampled frame(s) "
+            f"(largest box ~{max_area * 100:.0f}% of frame; longest run {best} frames).",
+        ))
+    out.sort(reverse=True)
+    return [msg for _, _, msg in out]
+
+
+def _display_reasons(e: dict[str, Any]) -> list[str]:
+    """Stored reasons, with derived per-camera person reasons first and the
+    legacy global detector lines dropped when derived ones are available."""
+    derived = _camera_person_reasons(e.get("metrics"))
+    stored = list(e.get("reasons") or [])
+    if derived:
+        stored = [r for r in stored
+                  if not (r.startswith("Person detected in")
+                          or r.startswith("Person present across")
+                          or r.startswith("Something large/close"))]
+        return derived + stored
+    return stored
+
+
 def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str, Any]]:
     """Merge 1s-binned samples into motion/proximity windows worth reviewing.
 
@@ -621,7 +667,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         cards = []
         for e in filtered:
             score = e["score"] or 0
-            reasons = "".join(f"<li>{html.escape(r)}</li>" for r in e["reasons"][:3])
+            reasons = "".join(f"<li>{html.escape(r)}</li>" for r in _display_reasons(e)[:3])
             fb = ""
             if e["latest_feedback"]:
                 fb = (f'<span class="badge fb-{html.escape(e["latest_feedback"])}">'
@@ -848,7 +894,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             f"<td>{html.escape(str(m.get('max_pct_changed', '')))}</td></tr>"
             for cam, m in sorted(cam_metrics.items())
         )
-        reasons = "".join(f"<li>{html.escape(r)}</li>" for r in event["reasons"])
+        reasons = "".join(f"<li>{html.escape(r)}</li>" for r in _display_reasons(event))
         feedback_items = "".join(
             f'<li><span class="badge fb-{html.escape(fb["verdict"])}">'
             f'{html.escape(VERDICT_LABELS.get(fb["verdict"], fb["verdict"]))}</span>'

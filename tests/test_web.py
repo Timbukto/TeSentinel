@@ -174,6 +174,8 @@ class TestWebUi(unittest.TestCase):
     def test_static_and_peak_helpers(self):
         from tesla_sentry_ai.webapp import (
             _bulk_eligible,
+            _camera_person_reasons,
+            _display_reasons,
             _guidance_reasons,
             _is_guidance_exemplar,
             _is_static_event,
@@ -219,6 +221,20 @@ class TestWebUi(unittest.TestCase):
         dets = [[5, 0.20, 0.30], [90, 0.01, 0.02]]  # bland small person at t=90: ignored
         windows = _peak_windows(series, dets)
         self.assertEqual([w["t0"] for w in windows], [5, 30])
+
+        person_reasons = _camera_person_reasons({"detections": {
+            "back": [[0, 0.0, 0.0], [1, 0.20, 0.20], [2, 0.10, 0.10], [3, 0.0, 0.0]],
+            "front": [[0, 0.0, 0.0]],
+        }})
+        self.assertEqual(len(person_reasons), 1)
+        self.assertIn("Person in Back camera in 2 sampled frame(s)", person_reasons[0])
+        self.assertIn("longest run 2 frames", person_reasons[0])
+        combined = _display_reasons({"metrics": {"detections": {
+            "back": [[0, 0.20, 0.20]]}},
+            "reasons": ["Person detected in 9 sampled frame(s)",
+                        "Sustained motion in back camera"]})
+        self.assertTrue(combined[0].startswith("Person in Back camera"))
+        self.assertNotIn("Person detected in 9 sampled frame(s)", combined)
 
     def test_invalid_verdict_and_missing_event(self):
         r = self.client.post(
