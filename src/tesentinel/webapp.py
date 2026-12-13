@@ -110,9 +110,10 @@ h3{font-size:15px}
 .person-details-form input[type="text"],.person-details-form input[type="month"]{width:100%;box-sizing:border-box;min-width:0}
 .facecard select{max-width:100%}
 .tag-form{gap:6px}
-.tag-form label{flex:1 1 100%;min-width:0;display:flex;align-items:center;gap:6px}
+.tag-form label{flex:1 1 100%;min-width:0;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .tag-form select{flex:1 1 auto;min-width:0;width:100%}
 .tag-form button{flex:none;margin-left:auto}
+.js .tag-save{display:none}
 .portrait-config{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
 .portrait-config:empty{display:none}
 .birthopt[hidden],.consentopt[hidden]{display:none!important}
@@ -120,6 +121,7 @@ h3{font-size:15px}
 .nextbtn:hover{background:#2a2113}
 .bulkrow{margin:14px 0 0}
 .sub{color:var(--mut);max-width:72ch}
+.sub code{overflow-wrap:anywhere}
 .skip{position:absolute;left:-9999px;top:0;background:var(--amber);color:#111;padding:10px 14px;font-weight:700;z-index:20}
 .skip:focus{left:12px;top:12px}
 .head{padding:6px 0 16px;border-bottom:1px solid var(--line);margin-bottom:16px}
@@ -151,6 +153,7 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .facecard{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px;margin:0;scroll-margin-top:80px}
 .facecard img{width:100%;height:190px;object-fit:contain;display:block;background:#000;border-radius:4px}
 .facecard .fname{font-size:11px;color:var(--mut);word-break:break-all;margin:8px 0}
+.facecard .facebadge{white-space:normal;overflow-wrap:anywhere}
 .facecard form{display:flex;flex-wrap:wrap;gap:6px}
 .facecard form+form{margin-top:6px}
 .facecard button{cursor:pointer}
@@ -409,10 +412,20 @@ document.querySelectorAll('[data-zoom-src]').forEach(el=>{
 # working through a grid of cards. Falls back to a normal form submit
 # (redirect back to the same card's anchor) when fetch fails / JS is off.
 _FACE_TAG_JS = """
-document.querySelectorAll('.facecard form').forEach(form=>{
+document.querySelectorAll('.facecard form.tag-form').forEach(form=>{
   form.addEventListener('submit', async ev=>{
     ev.preventDefault();
+    // Serialize rapid changes on this card: parallel posts can be
+    // applied by the server in lock-acquisition order, not send order,
+    // leaving the server state different from the last dropdown choice.
+    if(form.dataset.saving){ form.dataset.pending='1'; return; }
+    form.dataset.saving='1';
     const card=form.closest('.facecard');
+    // Rapid dropdown changes race: only the latest request may update
+    // the DOM, or a slow earlier response would revert the card/counts.
+    const seq=(parseInt(form.dataset.seq||'0',10)+1);
+    form.dataset.seq=String(seq);
+    let httpFailed=false;
     try{
       // FormData needs the submitter, or the clicked button's name/value
       // (person=you/not_us/...) is missing and the tag would be cleared.
@@ -420,22 +433,32 @@ document.querySelectorAll('.facecard form').forEach(form=>{
       // submitter during async body serialization.
       const data=new FormData(form);
       const r=await fetch(form.getAttribute('action'),{method:'POST',body:data,headers:{'Accept':'application/json'}});
-      if(!r.ok) throw new Error('tag failed: '+r.status);
+      if(!r.ok){ if(r.status<500) httpFailed=true; throw new Error('tag failed: '+r.status); }
       const d=await r.json();
+      if(form.dataset.seq!==String(seq)) return;
       card.dataset.person=d.person||'';
       const badge=card.querySelector('.facebadge');
       if(badge){ badge.textContent=d.label||'Untagged'; badge.className='badge facebadge '+(d.person?'fb-interesting':'fb-unsure'); }
 
       if(d.family_panel_html||d.persons) applyFamilyResponse(d);
       // "+ New person" created a slot server-side: point this dropdown at it.
+      // (Skipped while a newer change is queued: writing this response's
+      // person back would clobber the dropdown choice awaiting its fetch.)
       const selEl=card.querySelector('select[name="person"]');
-      if(selEl&&d.person){ selEl.value=d.person; if(d.persons) syncCardBadges(d.persons); }
+      if(selEl&&d.person&&!form.dataset.pending){ selEl.value=d.person; if(d.persons) syncCardBadges(d.persons); }
       const countsEl=document.getElementById('facecounts');
       if(countsEl&&d.counts){
         countsEl.textContent=Object.entries(d.counts)
           .map(([k,v])=>(d.labels&&d.labels[k]?d.labels[k]:k)+' \\u00d7'+v).join(', ');
       }
-    }catch(e){ form.submit(); }
+    }catch(e){ if(!httpFailed){ form.dataset.pending=''; form.submit(); } }finally{
+      form.dataset.saving='';
+      if(form.dataset.pending){
+        form.dataset.pending='';
+        if(typeof form.requestSubmit==='function') form.requestSubmit();
+        else form.submit();
+      }
+    }
   });
 });
 // Tag dropdown autosaves on change (the Save button remains for no-JS).
@@ -449,15 +472,21 @@ document.querySelectorAll('.facecard select[name="person"]').forEach(sel=>{
 // Refresh the add/remove strip + every card dropdown/badge in place after
 // any tag/rename/add/remove, so the panel never goes stale until reload.
 function rebuildTagSelects(persons){
+  // Mirror the server render: with nobody established, the preset roles
+  // are the dropdown choices (untagging everyone must not strand the
+  // page without them until reload).
+  const effective=(persons&&persons.length)?persons:[
+    {person:'you',label:'You'},{person:'wife',label:'Wife'},
+    {person:'daughter',label:'Daughter'},{person:'son',label:'Son'}];
   document.querySelectorAll('.facecard select[name="person"]').forEach(sel=>{
     const cur=sel.value;
     sel.textContent='';
     const add=(v,t)=>{ const o=document.createElement('option'); o.value=v; o.textContent=t; sel.appendChild(o); };
     add('','Untagged');
-    persons.forEach(p=>add(p.person,p.label));
+    effective.forEach(p=>add(p.person,p.label));
     if(sel.dataset.source==='photo') add('__new__','+ New person');
     if(sel.dataset.source!=='photo') add('not_us','Not like us');
-    sel.value=(cur===''||cur==='not_us'||persons.some(p=>p.person===cur))?cur:'';
+    sel.value=(cur===''||cur==='not_us'||effective.some(p=>p.person===cur))?cur:'';
   });
 }
 function syncCardBadges(persons){
@@ -471,10 +500,36 @@ function syncCardBadges(persons){
     if(badge){ badge.textContent=v?(labelOf[v]||v):'Untagged'; badge.className='badge facebadge '+(v?'fb-interesting':'fb-unsure'); }
   });
 }
-function applyFamilyResponse(d){
+function applyFamilyResponse(d, renamedFrom){
   const panel=document.getElementById('familyPanel');
   if(panel&&d.family_panel_html) panel.outerHTML=d.family_panel_html;
-  if(d.persons){ rebuildTagSelects(d.persons); syncCardBadges(d.persons); }
+  if(d.persons){
+    // A rename/merge changes the slug server-side: remember the cards
+    // that held the old slug (by key), rebuild the dropdown options,
+    // then point those cards at the new slug — otherwise they clear
+    // to Untagged until reload. (Setting select.value to a slug that
+    // is not an option yet silently reads back as "".)
+    let renamedKeys=[];
+    if(renamedFrom&&d.person&&renamedFrom!==d.person){
+      document.querySelectorAll('.facecard').forEach(card=>{
+        const sel=card.querySelector('select[name="person"]');
+        if((sel&&sel.value===renamedFrom)||card.dataset.person===renamedFrom){
+          if(card.dataset.key) renamedKeys.push(card.dataset.key);
+        }
+      });
+    }
+    rebuildTagSelects(d.persons);
+    renamedKeys.forEach(key=>{
+      document.querySelectorAll('.facecard').forEach(card=>{
+        if(card.dataset.key===key){
+          const sel=card.querySelector('select[name="person"]');
+          if(sel) sel.value=d.person;
+          card.dataset.person=d.person;
+        }
+      });
+    });
+    syncCardBadges(d.persons);
+  }
   if(d.photo_configs){
     Object.entries(d.photo_configs).forEach(([k,html])=>{
       document.querySelectorAll('.facecard').forEach(card=>{
@@ -525,6 +580,7 @@ document.querySelectorAll('.person-details-form').forEach(form=>{
     if(s) s.textContent=msg;
   };
   const submit=async ()=>{
+    if(!form.isConnected) return;
     if(form.dataset.saving){ form.dataset.pending='1'; return; }
     form.dataset.saving='1';
     const s=form.querySelector('.personsaved');
@@ -539,9 +595,9 @@ document.querySelectorAll('.person-details-form').forEach(form=>{
         return presets.includes(sl)?sl:sl;
       };
       const targetSlug=slugify(nameInput.value);
-      if(targetSlug&&targetSlug!==(form.dataset.personSlug||'')){
+      if(targetSlug&&targetSlug!==(form.dataset.person||'')){
         const exists=Array.from(document.querySelectorAll('.person-details-form'))
-          .some(f=>f!==form&&f.dataset.personSlug===targetSlug);
+          .some(f=>f!==form&&f.dataset.person===targetSlug);
         if(exists){
           if(!confirm((nameInput.value||targetSlug)+' is already in the family. Merge everyone into them?')){
             nameInput.value=form.dataset.savedName||'';
@@ -565,10 +621,13 @@ document.querySelectorAll('.person-details-form').forEach(form=>{
       if(nameInput) form.dataset.savedName=nameInput.value;
       if(minorCb) form.dataset.savedMinor=minorCb.checked?'1':'0';
       if(d.family_panel_html||d.persons){
-        applyFamilyResponse(d);
-        const nf=document.querySelector('.person-details-form[data-person="'+d.person+'"]');
-        const ns=nf?nf.querySelector('.personsaved'):null;
-        if(ns) ns.textContent='Saved ✓';
+        applyFamilyResponse(d, form.dataset.person);
+        // Every enrollment photo of this person carries the same form;
+        // mark them all (querySelector alone landed on the first card).
+        document.querySelectorAll('.person-details-form[data-person="'+d.person+'"]').forEach(f=>{
+          const s=f.querySelector('.personsaved');
+          if(s) s.textContent='Saved ✓';
+        });
       }else{
         if(month) form.dataset.savedMonth=d.birth_year_month||month.value;
         if(cb) form.dataset.savedChecked=d.adult_consent?'1':'0';
@@ -618,6 +677,10 @@ document.querySelectorAll('.person-details-form').forEach(form=>{
     const s=form.querySelector('.personsaved');
     if(s) s.textContent='Enter both month and year';
   });
+  // Enter in a text/month field implicitly submits the form: route it
+  // through the same autosave (merge/consent confirms included) instead
+  // of a native POST that strands the page on a raw error response.
+  form.addEventListener('submit', ev=>{ ev.preventDefault(); submit(); });
 });
 }
 bindPersonDetails();
@@ -625,6 +688,8 @@ bindPersonDetails();
 
 
 def _page(title: str, body: str, wide: bool = False) -> HTMLResponse:
+    # The tiny head script sets the `js` class before first paint so
+    # JS-only hides (e.g. .tag-save) never flash; no-JS keeps fallbacks.
     doc = (
         "<!DOCTYPE html>\n"
         '<html lang="en" data-type="software" data-radius="sharp">'
@@ -634,7 +699,7 @@ def _page(title: str, body: str, wide: bool = False) -> HTMLResponse:
         '<meta name="site-kind" content="software">'
         '<meta name="description" content="Local review queue for Tesla Sentry events: ranked events, synced cameras, feedback.">'
         '<link rel="icon" type="image/svg+xml" href="/favicon.svg">'
-        f"<title>{html.escape(title)}</title><style>{_CSS}</style></head>"
+        f"<title>{html.escape(title)}</title><style>{_CSS}</style><script>document.documentElement.classList.add('js')</script></head>"
         f'<body><a class="skip" href="#main">Skip to content</a><main id="main" class="{"wrap wide" if wide else "wrap"}">{body}'
         '<div id="globalZoom" class="hoverzoom" aria-hidden="true"><img alt=""></div>'
         f"<script>{_ZOOM_JS}</script></main></body></html>"
@@ -1949,7 +2014,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       <option value=""{" selected" if not person else ""}>Untagged</option>
       {options}{_new_option}{_not_us_option}
     </select></label>
-    <button type="submit">Save</button>
+    <button type="submit" class="tag-save">Save tag</button>
   </form>
   <div class="portrait-config">{_config_html}</div>
 </figure>"""
@@ -2090,6 +2155,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         """
         try:
             target = person
+            entry = None
             if person_name.strip():
                 _norm = "not_us" if person == "unsure" else person
                 _cur_label = next(
@@ -2100,16 +2166,38 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                          faces.PERSON_LABELS.get(_norm, _norm)))
                 _new_slug, _new_label = faces.named_person(person_name)
                 if _new_slug != _norm or _new_label != _cur_label:
+                    # Merging an adult form into a minor target: the
+                    # target's config wins (rename_person semantics), so
+                    # skip re-applying the source form's minor/birth state
+                    # below — it would 400 *after* the rename persisted,
+                    # leaving the page showing "Not saved" over a merge
+                    # that actually happened.
+                    _target_entry = next(
+                        (e for e in faces.person_details(lib.library)
+                         if e["person"] == _new_slug), None)
+                    _target_minor = bool(
+                        (_target_entry or {}).get("minor")) or any(
+                        isinstance(s, dict) and s.get("person") == _new_slug
+                        and (s.get("minor") or s.get("minor_at_enrollment"))
+                        for s in faces.load_selections(lib.library).values())
+                    _adult_into_minor_merge = (
+                        merge in ("1", "on", "true", "yes")
+                        and _new_slug != _norm and _target_minor
+                        and minor_present in ("1", "on", "true", "yes")
+                        and minor not in ("1", "on", "true", "yes"))
                     renamed = faces.rename_person(
                         lib.library, target, person_name,
                         merge=merge in ("1", "on", "true", "yes"))
                     target = renamed["person"]
-            entry = faces.update_person_birth_month(
-                lib.library, target,
-                birth_year_month=birth_year_month or None,
-                adult_consent=adult_consent in ("1", "on", "true", "yes"),
-                minor=(minor in ("1", "on", "true", "yes")
-                       if minor_present in ("1", "on", "true", "yes") else None))
+                    if _adult_into_minor_merge:
+                        entry = renamed
+            if entry is None:
+                entry = faces.update_person_birth_month(
+                    lib.library, target,
+                    birth_year_month=birth_year_month or None,
+                    adult_consent=adult_consent in ("1", "on", "true", "yes"),
+                    minor=(minor in ("1", "on", "true", "yes")
+                           if minor_present in ("1", "on", "true", "yes") else None))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         if "application/json" in request.headers.get("accept", ""):

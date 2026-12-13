@@ -293,6 +293,15 @@ class TestNotLikeUsValidation(unittest.TestCase):
         self.assertEqual(
             faces.load_selections(self.library)["photos/d2.jpg"]["adult_from"],
             "2036-06")
+        # Correcting a tag to a DIFFERENT configured person takes that
+        # person's config, not the previous person's.
+        self._photo("s1.jpg")
+        faces.save_selection(self.library, "photos/s1.jpg", "son",
+                             birth_year_month="2020-01")
+        faces.save_selection(self.library, "photos/d1.jpg", "son")
+        sel = faces.load_selections(self.library)["photos/d1.jpg"]
+        self.assertEqual(sel["person"], "son")
+        self.assertEqual(sel["adult_from"], "2038-01")
 
     def test_add_person_optional_name_and_numbered_duplicates(self):
         self._photo("p1.jpg")
@@ -350,6 +359,37 @@ class TestNotLikeUsValidation(unittest.TestCase):
         sel = faces.load_selections(self.library)["photos/d1.jpg"]
         self.assertEqual(sel["person"], "hailey")
         self.assertEqual(sel["adult_from"], "2037-01")
+
+    def test_replace_atomic_retries_windows_sharing_denial(self):
+        # Rapid concurrent posts once 500'd here: Windows denies
+        # os.replace while a reader holds the destination open. A
+        # transient denial is retried; a persistent one still raises.
+        from unittest import mock
+
+        target = self.library / "face_enrollment" / "enrollment_selections.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".test.tmp")
+        tmp.write_text("new", encoding="utf-8")
+        calls = []
+
+        def flaky_replace(p):
+            calls.append(p)
+            if len(calls) < 3:
+                raise PermissionError("sharing denial")
+            Path(p).write_text(tmp.read_text(encoding="utf-8"), encoding="utf-8")
+
+        fake_tmp = mock.Mock()
+        fake_tmp.replace.side_effect = flaky_replace
+        with mock.patch.object(faces.time, "sleep", lambda _s: None):
+            faces._replace_atomic(fake_tmp, target)
+        self.assertEqual(target.read_text(encoding="utf-8"), "new")
+        self.assertEqual(len(calls), 3)
+
+        fake_tmp2 = mock.Mock()
+        fake_tmp2.replace.side_effect = PermissionError("always denied")
+        with mock.patch.object(faces.time, "sleep", lambda _s: None):
+            with self.assertRaises(PermissionError):
+                faces._replace_atomic(fake_tmp2, target)
 
     def test_minor_flag_without_birth_and_adult_transition(self):
         self._photo("kid.jpg")

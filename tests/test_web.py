@@ -193,8 +193,51 @@ class TestWebUi(unittest.TestCase):
         self.assertIn("const data=new FormData(form)", faces_page)
         self.assertIn('.facecard select[name="person"]', faces_page)
         # Save sits right-aligned on its own row under the full-width
-        # dropdown (never orphaned/wrapped unpredictably on narrow cards).
+        # dropdown (never orphaned/wrapped unpredictably on narrow cards),
+        # labelled for its scope; with JS on it hides entirely because the
+        # dropdown autosaves on change — one save model, like the config.
         self.assertIn(".tag-form button{flex:none;margin-left:auto}", faces_page)
+        self.assertIn('class="tag-save">Save tag</button>', faces_page)
+        self.assertIn(".js .tag-save{display:none}", faces_page)
+        self.assertIn("classList.add('js')", faces_page)
+        # The `js` class is set by a tiny head script (before first paint,
+        # so the hidden Save button never flashes); exactly once per page.
+        self.assertIn("document.documentElement.classList.add('js')"
+                      "</script></head>", faces_page)
+        self.assertEqual(faces_page.count("classList.add('js')"), 1)
+        # Renaming in place remaps the old slug on every card before the
+        # dropdowns rebuild — otherwise the renamed person's own cards
+        # flipped to Untagged until reload.
+        self.assertIn("applyFamilyResponse(d, form.dataset.person)",
+                      faces_page)
+        self.assertIn("renamedFrom!==d.person", faces_page)
+        # The merge confirm keys off data-person (not a personSlug attr
+        # that never existed, which silently disabled the confirm).
+        self.assertIn("f.dataset.person===targetSlug", faces_page)
+        self.assertNotIn("dataset.personSlug", faces_page)
+        # Long library paths in the header wrap instead of forcing
+        # horizontal scroll on narrow windows.
+        self.assertIn(".sub code{overflow-wrap:anywhere}", faces_page)
+        # Long person names wrap inside the card badge (the global badge
+        # nowrap pushed them past the card edge / page width).
+        self.assertIn(".facecard .facebadge{white-space:normal;overflow-wrap:anywhere}",
+                      faces_page)
+        # "Tag as" stays on one line beside the dropdown at any width.
+        self.assertIn("gap:6px;white-space:nowrap}", faces_page)
+        # The tag autosave handler owns tag forms only (binding it to
+        # every facecard form made Enter in the config form double-submit
+        # and strand the page on the native fallback's error response);
+        # the config form routes its own submit through its autosave.
+        self.assertIn("document.querySelectorAll('.facecard form.tag-form')",
+                      faces_page)
+        self.assertIn("form.addEventListener('submit', ev=>{ ev.preventDefault(); submit(); })",
+                      faces_page)
+        self.assertIn("if(!form.isConnected) return;", faces_page)
+        self.assertIn("if(form.dataset.seq!==String(seq)) return;", faces_page)
+        # Untagging everyone restores the preset roles in place (the JS
+        # rebuild mirrors the server render's fresh-library fallback).
+        self.assertIn("{person:'you',label:'You'}", faces_page)
+        self.assertIn("{person:'son',label:'Son'}", faces_page)
         # Config fields stack full-width (grid must outrank .facecard form).
         self.assertIn(".facecard .person-details-form{display:grid", faces_page)
         self.assertNotIn("Tag named", faces_page)
@@ -282,6 +325,7 @@ class TestWebUi(unittest.TestCase):
         photos.mkdir(parents=True, exist_ok=True)
         (photos / "r1.jpg").write_bytes(b"r1")
         (photos / "r2.jpg").write_bytes(b"r2")
+        (photos / "w1.jpg").write_bytes(b"w1")
 
         # Persons are established by tagging enrollment photos: there is
         # no add/remove strip. "+ New person" on a photo creates the next
@@ -365,6 +409,22 @@ class TestWebUi(unittest.TestCase):
         # The merged person now has both enrollment photos tagged to them.
         sel2 = faces.load_selections(self.library)["photos/r2.jpg"]
         self.assertEqual(sel2["person"], "ruby")
+
+        # Merging an adult form into a minor target must succeed with the
+        # target's config winning — not 400 after the rename persisted
+        # (which left the UI showing "Not saved" over a completed merge).
+        self.client.post("/faces/tag", data={
+            "key": "photos/w1.jpg", "person": "wife"})
+        r = self.client.post("/faces/person-details",
+                             headers={"Accept": "application/json"},
+                             data={"person": "wife", "person_name": "Ruby",
+                                   "minor_present": "1", "merge": "1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["minor"])
+        sel3 = faces.load_selections(self.library)["photos/w1.jpg"]
+        self.assertEqual(sel3["person"], "ruby")
+        self.assertEqual(sel3.get("adult_from"), "2036-06")
+        self.assertNotIn("wife", [p["person"] for p in r.json()["persons"]])
 
         # Un-minoring needs the adult consent confirmation...
         r = self.client.post("/faces/person-details",

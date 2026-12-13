@@ -33,6 +33,7 @@ import json
 import math
 import re
 import threading
+import time
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -140,6 +141,25 @@ def _matured_without_override(sel: Any,
     return current >= adult_from
 
 
+def _replace_atomic(tmp: Path, path: Path) -> None:
+    """Replace path with tmp, retrying briefly on a Windows sharing denial.
+
+    os.replace fails with PermissionError while another thread has the
+    destination open for reading (concurrent payload builders read the
+    selections/roster files during rapid card tagging); readers are
+    transient, so a short retry absorbs it instead of surfacing a 500.
+    """
+    for attempt in range(10):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 9:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.02 * (attempt + 1))
+
+
 def _write_selections(library: str | Path,
                       selections: dict[str, dict[str, Any]]) -> None:
     """Atomically replace the selections file. Caller must hold _SAVE_LOCK."""
@@ -147,7 +167,7 @@ def _write_selections(library: str | Path,
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(selections, indent=1, sort_keys=True), encoding="utf-8")
-    tmp.replace(path)
+    _replace_atomic(tmp, path)
 
 
 # --- Family roster (minimum info: name + minor marker only) -----------------
@@ -189,7 +209,7 @@ def _write_roster(library: str | Path, persons: list[dict[str, Any]]) -> None:
     tmp = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps({"persons": persons}, indent=1, sort_keys=True),
                    encoding="utf-8")
-    tmp.replace(path)
+    _replace_atomic(tmp, path)
 
 
 def _find_roster(persons: list[dict[str, Any]], slug: str) -> dict[str, Any] | None:
@@ -259,32 +279,35 @@ def save_selection(library: str | Path, key: str, person: str,
         selections = load_selections(library)
         roster = load_roster(library)
         roster_by_slug = {p["person"]: p for p in roster}
-        # Carry-over: re-tagging (e.g. preset Daughter -> named Ruby) without
-        # explicit birth/consent values must not drop the linked config.
-        # Inherit from this image's previous selection, else from any other
-        # selection of the same (old) person — ideally a training photo.
+        # Carry-over: re-tagging without explicit birth/consent values must
+        # not drop the linked config. The NEW person's config wins (their
+        # other selections, then their roster entry); this row's own config
+        # is kept on a same-person re-tag. Only as a legacy fallback for
+        # preset->named re-tags (same human migrated by re-tagging instead
+        # of renaming) does the OLD person's config carry over.
         inherited: dict[str, Any] = {}
         if person and person not in TEST_ONLY_PERSONS \
                 and not adult_from and not adult_consent:
             _old = selections.get(key)
             _old_person = _normalised_person(_old) if isinstance(_old, dict) else None
             _cands: list[Any] = []
-            if _old_person and _old_person not in TEST_ONLY_PERSONS:
+            if _old_person == person:
                 _cands.append(_old)
-                _cands += [
-                    selections[k] for k in sorted(selections)
-                    if k != key and _normalised_person(selections[k]) == _old_person]
-            # Config may already live under the new slug (first photo migrated
-            # earlier, or this is a fresh tag of a configured person).
             _cands += [
                 selections[k] for k in sorted(selections)
                 if k != key and _normalised_person(selections[k]) == person]
             # ...or only in the roster (a minor/adult marker set before any
             # photo was tagged — minimum-info roster-only config).
-            if _old_person in roster_by_slug:
-                _cands.append(roster_by_slug[_old_person])
             if person in roster_by_slug:
                 _cands.append(roster_by_slug[person])
+            if _old_person and _old_person != person \
+                    and _old_person not in TEST_ONLY_PERSONS:
+                _cands.append(_old)
+                _cands += [
+                    selections[k] for k in sorted(selections)
+                    if k != key and _normalised_person(selections[k]) == _old_person]
+                if _old_person in roster_by_slug:
+                    _cands.append(roster_by_slug[_old_person])
             for _cand in _cands:
                 if isinstance(_cand, dict) and (
                         _cand.get("adult_from") or _cand.get("minor")
@@ -922,7 +945,7 @@ def record_validation_scores(library: str | Path, scores: Iterable[float],
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(stats, indent=1, sort_keys=True), encoding="utf-8")
-    tmp.replace(path)
+    _replace_atomic(tmp, path)
     return entry
 
 
