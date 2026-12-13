@@ -216,7 +216,13 @@ Judge the **whole event** (Camera = Whole event, the default):
 
 - Ordinary foot traffic at your usual spot is **boring even with people in frame**.
 - The cats rolling by and the biker paying attention to the car: **somewhat interesting, concern none/low** — worth noticing, not a threat.
-- Your own cleaning/departure: **boring + none** (note “owner”) — identical actions by a stranger would be high concern; the system does not do face recognition, context is your judgement.
+- Your own cleaning/departure: judge **Concern as if a stranger were doing it**
+  (prolonged panel contact while washing is at least medium), Interest boring
+  if routine for you, and put “owner …” in the note. Filming alone cannot
+  prove identity (no face recognition, by design; phone-key proximity isn't
+  in the footage) — labelling it none/boring just because it's you would teach
+  the filter that tampering-like contact is safe. Keep/remove then stays your
+  separate explicit choice via the remove button, which preserves the label.
 - Suspected tampering: **interesting/very + high concern**.
 
 Add a short note (“cat in right repeater”, “owner cleaning”, “biker — low threat”). Notes and labels are the calibration dataset.

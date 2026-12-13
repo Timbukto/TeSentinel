@@ -1409,7 +1409,9 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       <p class="hint">Interest and concern are separate judgements. Boring = expected at this spot
       (routine foot traffic counts as boring even with people in frame). Interesting = something new
       (animal, cyclist attending the car, unusual action) — interesting does not mean threatening.
-      Use Concern for vandalism/damage risk only. Leave Camera on Whole event normally — pick an
+      Use Concern for vandalism/damage risk only, judged from the footage as if the person were
+      a stranger — if you recognise yourself (washing, loading), say so in the note instead of
+      lowering Concern; keep/remove stays your separate explicit choice. Leave Camera on Whole event normally — pick an
       angle only to flag a false alarm there or a subject only that angle shows. You never need to
       grade every angle. Tag a possible door ding when the angle can't confirm or deny
       contact; tag door-no-risk when the geometry rules contact out, and definite ding only
