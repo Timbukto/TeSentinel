@@ -214,8 +214,18 @@ library database:
 - Queue page: tier counts, filter by tier/search, ranked cards with reasons
 - Event page: all camera videos synchronised (play/pause/seek/speed shared,
   per-camera toggles), contact sheets, camera motion metrics, prev/next
-- Feedback: interesting / boring / unsure + note, stored in the DB (same
-  data as the CLI `feedback` command)
+- Feedback: two separate judgements — *interest* (boring / somewhat /
+  interesting / very interesting: novelty for that parking spot, so
+  routine foot traffic is boring even with people in frame, while an
+  animal or an attentive cyclist is interesting) and *concern*
+  (none / low / medium / high vandalism-damage risk). Interesting does
+  not mean threatening. Stored in the DB (same data as the CLI
+  `feedback` command, with `--concern`)
+- Removal: "Mark boring & remove footage" records a boring/none label
+  and moves the library copy to `trash/` (30-day restorable window;
+  `restore-event` reverses, `purge-trash` deletes aged entries).
+  Labels, scores and DB lineage are kept for calibration; the
+  thumbstick original is never touched
 - `GET /api/events` and `/healthz` for scripting; video served with HTTP
   range support so seeking is responsive
 

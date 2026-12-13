@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
-from . import __version__, db
+from . import __version__, db, library_manage
 
 try:
     from fastapi import FastAPI, Form, HTTPException, Query
@@ -45,7 +45,15 @@ CAMERA_LABELS = {
     "left_repeater": "Left repeater", "left_pillar": "Left pillar",
     "right_repeater": "Right repeater", "right_pillar": "Right pillar",
 }
-VERDICTS = {"interesting", "boring", "unsure"}
+VERDICTS = {"boring", "somewhat_interesting", "interesting", "very_interesting", "unsure"}
+VERDICT_LABELS = {
+    "boring": "Boring",
+    "somewhat_interesting": "Somewhat interesting",
+    "interesting": "Interesting",
+    "very_interesting": "Very interesting",
+    "unsure": "Unsure",
+}
+CONCERNS = {"none", "low", "medium", "high", "unknown"}
 
 # Design system (design-taste-frontend, software/dev-tool kind): sharp
 # radius, one graphite system with a single amber accent, equal content
@@ -97,7 +105,13 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .review{background:#b91c1c;color:#fff}.brief_look{background:#b45309;color:#fff}
 .likely_boring,.unanalysed{background:#374151;color:#d1d5db}
 .fb-interesting{background:#166534;color:#fff}.fb-boring{background:#374151;color:#d1d5db}
-.fb-unsure{background:#854d0e;color:#fff}
+.fb-very_interesting{background:#b45309;color:#fff}
+.fb-somewhat_interesting{background:#3f4a5a;color:#fff}
+.fb-unsure{background:#57534e;color:#e7e5e4}
+.concern-none{background:#374151;color:#d1d5db}.concern-low{background:#334155;color:#bfdbfe}
+.concern-medium{background:#854d0e;color:#fff}.concern-high{background:#b91c1c;color:#fff}
+.dangerbtn{border-color:#7a2b2b;background:#2a1517}
+.dangerbtn:hover{background:#3a1a1d}
 .bar{height:6px;background:var(--line);border-radius:3px;margin:12px 0 10px;overflow:hidden}
 .bar>div{height:100%;background:var(--amber);border-radius:3px}
 .reasons{margin:0;padding-left:18px;color:#c6ccd3}
@@ -413,7 +427,7 @@ class Library:
         files.sort(key=lambda f: (CAMERA_ORDER.get(f["camera"], 9), f["filename"]))
         feedback = [
             dict(fb) for fb in conn.execute(
-                "SELECT verdict, note, created_at FROM feedback WHERE event_id = ?"
+                "SELECT verdict, concern, note, created_at FROM feedback WHERE event_id = ?"
                 " ORDER BY id DESC", (int(row["id"]),),
             ).fetchall()
         ]
@@ -432,6 +446,8 @@ class Library:
             "files": files,
             "feedback": feedback,
             "latest_feedback": feedback[0]["verdict"] if feedback else None,
+            "latest_concern": feedback[0].get("concern") if feedback else None,
+            "removed_at": row["removed_at"] if "removed_at" in row.keys() else None,
             "contact_sheets": metrics.get("contact_sheets") or {},
         }
 
@@ -461,13 +477,15 @@ class Library:
             row = conn.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
             return dict(row) if row else None
 
-    def add_feedback(self, event_id: int, verdict: str, note: str) -> bool:
+    def add_feedback(self, event_id: int, verdict: str, note: str,
+                     concern: str | None = None) -> bool:
         with db.connect(self.db_path) as conn:
             db.init_db(conn)
             exists = conn.execute("SELECT 1 FROM events WHERE id = ?", (event_id,)).fetchone()
             if not exists:
                 return False
-            db.add_feedback(conn, event_id, verdict, note or None)
+            db.add_feedback(conn, event_id, verdict, note or None,
+                            concern=concern if concern != "unknown" else None)
             return True
 
 
@@ -479,6 +497,8 @@ def _public_event(e: dict[str, Any]) -> dict[str, Any]:
         "tier": e["tier"],
         "reasons": e["reasons"],
         "latest_feedback": e["latest_feedback"],
+        "latest_concern": e.get("latest_concern"),
+        "removed_at": e.get("removed_at"),
         "videos": [
             {
                 "file_id": f["id"], "camera": f["camera"], "filename": f["filename"],
@@ -533,7 +553,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             fb = ""
             if e["latest_feedback"]:
                 fb = (f'<span class="badge fb-{html.escape(e["latest_feedback"])}">'
-                      f'{html.escape(e["latest_feedback"])}</span>')
+                      f'{html.escape(VERDICT_LABELS.get(e["latest_feedback"], e["latest_feedback"]))}</span>')
+            if e.get("latest_concern") and e["latest_concern"] != "unknown":
+                fb += (f'<span class="badge concern-{html.escape(e["latest_concern"])}">'
+                       f'Concern: {html.escape(e["latest_concern"])}</span>')
             if _is_static_event(e["metrics"]):
                 fb += '<span class="badge fb-boring">Static</span>'
             sheets = e.get("contact_sheets") or {}
@@ -593,6 +616,20 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         event = lib.load_one(event_id)
         if event is None:
             raise HTTPException(status_code=404, detail="event not found")
+        if event.get("removed_at"):
+            body = f"""
+<p class="back"><a href="/">← Queue</a></p>
+<header class="head">
+  <p class="eyebrow">Removed event</p>
+  <h1>#{event['id']} {html.escape(event['name'])}</h1>
+  <p class="sub">Footage moved to trash on {html.escape(str(event["removed_at"]))} (score
+  {html.escape(str(event["score"]))}, labels and scores retained in the library record).
+  Trash is purged after 30 days via <code>tesla-sentry-ai purge-trash</code>.</p>
+  <form method="post" action="/events/{event_id}/restore">
+    <button type="submit">Restore footage</button>
+  </form>
+</header>"""
+            return _page(f"Event #{event_id} {event['name']} (removed)", body, wide=True)
         ordered = lib.load_all()
         idx = next((i for i, e in enumerate(ordered) if e["id"] == event_id), None)
         prev_link = (f'<a href="/events/{ordered[idx-1]["id"]}">← #{ordered[idx-1]["id"]} '
@@ -720,8 +757,11 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         )
         reasons = "".join(f"<li>{html.escape(r)}</li>" for r in event["reasons"])
         feedback_items = "".join(
-            f'<li><span class="badge fb-{html.escape(fb["verdict"])}">{html.escape(fb["verdict"])}</span> '
-            f'{html.escape(fb.get("note") or "")} <small>{html.escape(str(fb.get("created_at") or ""))}</small></li>'
+            f'<li><span class="badge fb-{html.escape(fb["verdict"])}">'
+            f'{html.escape(VERDICT_LABELS.get(fb["verdict"], fb["verdict"]))}</span>'
+            + (f' <span class="badge concern-{html.escape(fb["concern"])}">Concern: {html.escape(fb["concern"])}</span>'
+               if fb.get("concern") else "")
+            + f' {html.escape(fb.get("note") or "")} <small>{html.escape(str(fb.get("created_at") or ""))}</small></li>'
             for fb in event["feedback"]
         ) or "<li>None yet</li>"
         vlm_html = ""
@@ -771,14 +811,32 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <section class="panel">
       <h2>Your feedback</h2>
       <ul class="reasons">{feedback_items}</ul>
+      <p class="hint">Interest and concern are separate judgements. Boring = expected at this spot
+      (routine foot traffic counts as boring even with people in frame). Interesting = something new
+      (animal, cyclist attending the car, unusual action) — interesting does not mean threatening.
+      Use Concern for vandalism/damage risk only.</p>
       <form class="feedbackform" method="post" action="/events/{event_id}/feedback">
-        <label>Verdict <select name="verdict" required>
-          <option value="interesting">Interesting</option>
+        <label>Interest <select name="verdict" required>
           <option value="boring">Boring</option>
+          <option value="somewhat_interesting">Somewhat interesting</option>
+          <option value="interesting">Interesting</option>
+          <option value="very_interesting">Very interesting</option>
           <option value="unsure">Unsure</option></select></label>
-        <label>Note <input name="note" size="40" placeholder="optional…"></label>
+        <label>Concern <select name="concern">
+          <option value="unknown" selected>Unknown</option>
+          <option value="none">None</option>
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option></select></label>
+        <label>Note <input name="note" size="40" placeholder="what caught your eye? e.g. cat, biker (low threat), owner cleaning…"></label>
         <button type="submit">Save feedback</button>
       </form>
+      <form class="feedbackform" method="post" action="/events/{event_id}/remove"
+            onsubmit="return confirm('Remove this event footage to trash for 30 days? Your boring label stays saved.')">
+        <button type="submit" class="dangerbtn">Mark boring &amp; remove footage</button>
+      </form>
+      <p class="hint">Removal moves only the library copy to trash (restorable for 30 days;
+      stick original untouched). Most routine events should go this way.</p>
     </section>
     <h2 style="margin:4px 0 10px">Camera motion metrics</h2>
     <div class="tablewrap"><table><tr><th>Camera</th><th>Samples</th><th>Mean Δ</th><th>Peak Δ</th><th>Active</th><th>Max % changed</th></tr>{rows}</table></div>
@@ -792,11 +850,35 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         return _page(f"Event #{event_id} {event['name']}", body, wide=True)
 
     @app.post("/events/{event_id}/feedback")
-    def post_feedback(event_id: int, verdict: str = Form(...), note: str = Form(default="")):
+    def post_feedback(event_id: int, verdict: str = Form(...), note: str = Form(default=""),
+                      concern: str = Form(default="unknown")):
         if verdict not in VERDICTS:
             raise HTTPException(status_code=400, detail=f"invalid verdict {verdict!r}")
-        if not lib.add_feedback(event_id, verdict, note):
+        if concern not in CONCERNS:
+            raise HTTPException(status_code=400, detail=f"invalid concern {concern!r}")
+        if not lib.add_feedback(event_id, verdict, note, concern=concern):
             raise HTTPException(status_code=404, detail="event not found")
+        return RedirectResponse(url=f"/events/{event_id}", status_code=303)
+
+    @app.post("/events/{event_id}/remove")
+    def post_remove(event_id: int):
+        event = lib.load_one(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="event not found")
+        if not event.get("removed_at"):
+            lib.add_feedback(event_id, "boring", "removed via UI", concern="none")
+        try:
+            library_manage.remove_event(lib.library, str(event_id), db_path=lib.db_path)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return RedirectResponse(url="/", status_code=303)
+
+    @app.post("/events/{event_id}/restore")
+    def post_restore(event_id: int):
+        try:
+            library_manage.restore_event(lib.library, str(event_id), db_path=lib.db_path)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         return RedirectResponse(url=f"/events/{event_id}", status_code=303)
 
     @app.get("/files/{file_id}")

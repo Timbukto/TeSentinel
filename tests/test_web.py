@@ -116,6 +116,38 @@ class TestWebUi(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["verdict"], "boring")
 
+    def test_two_axis_feedback_and_remove_restore(self):
+        r = self.client.post(
+            f"/events/{self.event_id}/feedback",
+            data={"verdict": "somewhat_interesting", "concern": "low",
+                  "note": "biker paid attention - low threat"},
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Somewhat interesting", r.text)
+        self.assertIn("Concern: low", r.text)
+        self.assertIn("biker paid attention", r.text)
+
+        r = self.client.post(f"/events/{self.event_id}/remove", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], "/")
+        # Queue no longer lists it; detail is a tombstone with restore.
+        self.assertNotIn("2026-01-01_10-00-00", self.client.get("/").text)
+        tomb = self.client.get(f"/events/{self.event_id}")
+        self.assertEqual(tomb.status_code, 200)
+        self.assertIn("Removed event", tomb.text)
+        with db.connect(db.default_db_path(self.library)) as conn:
+            db.init_db(conn)
+            row = conn.execute(
+                "SELECT verdict, concern FROM feedback ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertEqual((row["verdict"], row["concern"]), ("boring", "none"))
+
+        r = self.client.post(f"/events/{self.event_id}/restore", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        back = self.client.get(f"/events/{self.event_id}")
+        self.assertEqual(back.status_code, 200)
+        self.assertIn("2026-01-01_10-00-00", back.text)
+        self.assertIn("2026-01-01_10-00-00", self.client.get("/").text)
+
     def test_static_and_peak_helpers(self):
         from tesla_sentry_ai.webapp import _is_static_event, _peak_windows
 

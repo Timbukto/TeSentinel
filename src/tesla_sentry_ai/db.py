@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS events (
     camera_count INTEGER NOT NULL DEFAULT 0,
     total_bytes INTEGER NOT NULL DEFAULT 0,
     notes TEXT,
+    removed_at TEXT,
     discovered_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS files (
@@ -59,6 +60,7 @@ CREATE TABLE IF NOT EXISTS feedback (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
     verdict TEXT NOT NULL,
+    concern TEXT,
     note TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -77,6 +79,7 @@ def connect(db_path: str | Path) -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
     try:
         yield conn
         conn.commit()
@@ -86,6 +89,12 @@ def connect(db_path: str | Path) -> Iterator[sqlite3.Connection]:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(events)")]
+    if "removed_at" not in cols:
+        conn.execute("ALTER TABLE events ADD COLUMN removed_at TEXT")
+    fb_cols = [r[1] for r in conn.execute("PRAGMA table_info(feedback)")]
+    if "concern" not in fb_cols:
+        conn.execute("ALTER TABLE feedback ADD COLUMN concern TEXT")
     conn.execute(
         "INSERT INTO meta(key, value) VALUES('schema_version','1') "
         "ON CONFLICT(key) DO NOTHING"
@@ -150,11 +159,12 @@ def insert_event(
     return event_id
 
 
-def list_events(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def list_events(conn: sqlite3.Connection, include_removed: bool = False) -> list[sqlite3.Row]:
+    where = "" if include_removed else " WHERE e.removed_at IS NULL"
     return conn.execute(
         "SELECT e.*, a.score, a.tier, a.reasons_json, a.metrics_json,"
         " a.vlm_json, a.status AS analysis_status, a.error AS analysis_error"
-        " FROM events e LEFT JOIN analyses a ON a.event_id = e.id"
+        f" FROM events e LEFT JOIN analyses a ON a.event_id = e.id{where}"
         " ORDER BY COALESCE(a.score, -1) DESC, e.id ASC"
     ).fetchall()
 
@@ -168,10 +178,11 @@ def get_files(conn: sqlite3.Connection, event_id: int) -> list[sqlite3.Row]:
 
 def events_needing_analysis(conn: sqlite3.Connection, force: bool = False) -> list[sqlite3.Row]:
     if force:
-        return conn.execute("SELECT * FROM events ORDER BY id").fetchall()
+        return conn.execute(
+            "SELECT * FROM events WHERE removed_at IS NULL ORDER BY id").fetchall()
     return conn.execute(
         "SELECT e.* FROM events e LEFT JOIN analyses a ON a.event_id = e.id"
-        " WHERE a.event_id IS NULL OR a.status != 'ok' ORDER BY e.id"
+        " WHERE e.removed_at IS NULL AND (a.event_id IS NULL OR a.status != 'ok') ORDER BY e.id"
     ).fetchall()
 
 
@@ -212,10 +223,11 @@ def update_file_probe(conn: sqlite3.Connection, file_id: int, probe: dict) -> No
     )
 
 
-def add_feedback(conn: sqlite3.Connection, event_id: int, verdict: str, note: Optional[str] = None) -> int:
+def add_feedback(conn: sqlite3.Connection, event_id: int, verdict: str,
+                 note: Optional[str] = None, concern: Optional[str] = None) -> int:
     cur = conn.execute(
-        "INSERT INTO feedback(event_id, verdict, note) VALUES (?, ?, ?)",
-        (event_id, verdict, note),
+        "INSERT INTO feedback(event_id, verdict, concern, note) VALUES (?, ?, ?, ?)",
+        (event_id, verdict, concern, note),
     )
     return int(cur.lastrowid)
 

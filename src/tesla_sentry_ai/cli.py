@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import __version__, analyze, config as config_mod, db, ingest as ingest_mod
 from . import decrypt as decrypt_mod
+from . import library_manage
 from . import report as report_mod
 from .vlm import build_backend
 
@@ -187,8 +188,35 @@ def cmd_feedback(args) -> int:
         except LookupError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-        fid = db.add_feedback(conn, int(event["id"]), args.verdict, args.note)
+        fid = db.add_feedback(conn, int(event["id"]), args.verdict, args.note,
+                              concern=getattr(args, "concern", None))
     print(f"feedback #{fid} recorded: event {event['id']} ({event['name']}) = {args.verdict}")
+    return 0
+
+
+def cmd_remove_event(args) -> int:
+    try:
+        result = library_manage.remove_event(Path(args.library), args.event, db_path=args.db)
+    except LookupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def cmd_restore_event(args) -> int:
+    try:
+        result = library_manage.restore_event(Path(args.library), args.event, db_path=args.db)
+    except LookupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def cmd_purge_trash(args) -> int:
+    result = library_manage.purge_trash(Path(args.library), days=args.days)
+    print(json.dumps(result, indent=2))
     return 0
 
 
@@ -283,11 +311,31 @@ def build_parser() -> argparse.ArgumentParser:
 
     fb = sub.add_parser("feedback", help="record interesting/boring feedback for an event")
     fb.add_argument("event", help="event id or unique name substring")
-    fb.add_argument("--verdict", choices=["interesting", "boring", "unsure"], required=True)
+    fb.add_argument("--verdict", choices=["boring", "somewhat_interesting", "interesting", "very_interesting", "unsure"], required=True,
+                    help="attention value (routine -> very interesting), separate from --concern")
+    fb.add_argument("--concern", choices=["none", "low", "medium", "high", "unknown"], default=None,
+                    help="vandalism/damage concern, judged separately from interest")
     fb.add_argument("--note", default=None)
     fb.add_argument("--library", required=True)
     fb.add_argument("--db", default=None)
     fb.set_defaults(func=cmd_feedback)
+
+    rm = sub.add_parser("remove-event", help="move an event's library footage to trash (30-day purge window; labels/scores kept)")
+    rm.add_argument("event", help="event id or unique name substring")
+    rm.add_argument("--library", required=True)
+    rm.add_argument("--db", default=None)
+    rm.set_defaults(func=cmd_remove_event)
+
+    rs = sub.add_parser("restore-event", help="restore a trashed event's footage to the active library")
+    rs.add_argument("event", help="event id or unique name substring")
+    rs.add_argument("--library", required=True)
+    rs.add_argument("--db", default=None)
+    rs.set_defaults(func=cmd_restore_event)
+
+    pt = sub.add_parser("purge-trash", help="permanently delete trash entries older than N days")
+    pt.add_argument("--library", required=True)
+    pt.add_argument("--days", type=int, default=30)
+    pt.set_defaults(func=cmd_purge_trash)
 
     return p
 
