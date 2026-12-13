@@ -172,40 +172,69 @@ def build_reasons(
     camera_metrics: dict[str, dict[str, Any]],
     det_features: dict[str, Any],
     notes: list[str],
+    det_by_cam: dict[str, dict[str, Any]] | None = None,
 ) -> list[str]:
-    reasons: list[str] = []
-    for cam, m in sorted(camera_metrics.items()):
-        if int(m.get("samples") or 0) == 0:
-            continue
-        if float(m.get("active_ratio") or 0) >= 0.5:
-            reasons.append(
-                f"Sustained motion in {cam} camera "
-                f"(activity in {int(round(float(m['active_ratio']) * 100))}% of sampled frames)"
-            )
-        if float(m.get("peak_diff") or 0) >= 5.0:
-            reasons.append(
-                f"Large sudden change in {cam} camera "
-                f"(peak frame change {float(m['peak_diff']):.1f})"
-            )
-        if float(m.get("max_pct_changed") or 0) >= 25.0:
-            reasons.append(
-                f"Big area movement in {cam} camera "
-                f"({float(m['max_pct_changed']):.0f}% of frame changed at peak)"
-            )
-    if det_features:
+    # Detector reasons first (they say where to look), per camera — a global
+    # "person in N frames" without the angle is useless for review.
+    det_reasons: list[str] = []
+    if det_by_cam:
+        ranked = sorted(
+            det_by_cam.items(),
+            key=lambda kv: (int(kv[1].get("samples_with_person") or 0),
+                            float(kv[1].get("max_area_fraction") or 0)),
+            reverse=True,
+        )
+        for cam, feat in ranked:
+            n_person = int(feat.get("samples_with_person") or 0)
+            max_area = float(feat.get("max_area_fraction") or 0)
+            streak = int(feat.get("longest_streak_samples") or 0)
+            if n_person:
+                msg = f"Person in {cam} camera in {n_person} sampled frame(s)"
+                if max_area >= 0.08:
+                    msg += f" (largest box ~{max_area * 100:.0f}% of frame)"
+                if streak >= 4:
+                    msg += f"; longest run {streak} frames"
+                det_reasons.append(msg + ".")
+            elif max_area >= 0.30:
+                det_reasons.append(
+                    f"Large/close object in {cam} camera "
+                    f"(largest box ~{max_area * 100:.0f}% of frame)."
+                )
+    elif det_features:
         if det_features.get("samples_with_person"):
-            reasons.append(
+            det_reasons.append(
                 f"Person detected in {det_features['samples_with_person']} sampled frame(s)"
             )
         if float(det_features.get("max_area_fraction") or 0) >= 0.08:
-            reasons.append(
+            det_reasons.append(
                 f"Something large/close to a camera "
                 f"(largest detected box ~{float(det_features['max_area_fraction']) * 100:.0f}% of frame)"
             )
         if int(det_features.get("longest_streak_samples") or 0) >= 4:
-            reasons.append(
+            det_reasons.append(
                 "Person present across consecutive sampled frames — check for loitering/proximity"
             )
+
+    motion_reasons: list[str] = []
+    for cam, m in sorted(camera_metrics.items()):
+        if int(m.get("samples") or 0) == 0:
+            continue
+        if float(m.get("active_ratio") or 0) >= 0.5:
+            motion_reasons.append(
+                f"Sustained motion in {cam} camera "
+                f"(activity in {int(round(float(m['active_ratio']) * 100))}% of sampled frames)"
+            )
+        if float(m.get("peak_diff") or 0) >= 5.0:
+            motion_reasons.append(
+                f"Large sudden change in {cam} camera "
+                f"(peak frame change {float(m['peak_diff']):.1f})"
+            )
+        if float(m.get("max_pct_changed") or 0) >= 25.0:
+            motion_reasons.append(
+                f"Big area movement in {cam} camera "
+                f"({float(m['max_pct_changed']):.0f}% of frame changed at peak)"
+            )
+    reasons: list[str] = det_reasons + motion_reasons
     if camera_metrics:
         hot_cam, hot = max(
             camera_metrics.items(),
@@ -325,16 +354,21 @@ def analyze_event(
 
     motion = score_motion(camera_metrics)
     det_features = _detector_features(per_camera_detections) if per_camera_detections else {}
+    det_by_cam = (
+        {cam: _detector_features({cam: dets}) for cam, dets in per_camera_detections.items() if dets}
+        if per_camera_detections else {}
+    )
     boost = detector_boost(det_features)
     score = motion if not det_features else min(100.0, motion * 0.6 + boost)
 
-    reasons = build_reasons(camera_metrics, det_features, notes)
+    reasons = build_reasons(camera_metrics, det_features, notes, det_by_cam=det_by_cam)
     metrics = {
         "cameras": camera_metrics,
         "probes": probes,
         "motion_score": round(motion, 2),
         "detector_boost": round(boost, 2),
         "detector": det_features,
+        "detector_by_camera": det_by_cam,
         "contact_sheets": contact_sheets,
         "segments": segment_summaries,
         "series": series,

@@ -6,6 +6,7 @@ from pathlib import Path
 from tesla_sentry_ai import db
 from tesla_sentry_ai.analyze import (
     analyze_library,
+    build_reasons,
     camera_motion_score,
     detector_boost,
     score_motion,
@@ -46,6 +47,24 @@ class TestScoring(unittest.TestCase):
     def test_camera_score_bounds(self):
         self.assertEqual(camera_motion_score({"samples": 0}), 0.0)
         self.assertLessEqual(camera_motion_score(summarize_camera(_samples([99] * 5))), 100.0)
+
+    def test_reasons_name_the_camera_for_person_detections(self):
+        det_by_cam = {
+            "left_pillar": {"samples_with_person": 42, "max_area_fraction": 0.31,
+                            "longest_streak_samples": 9},
+            "front": {"samples_with_person": 3, "max_area_fraction": 0.05,
+                      "longest_streak_samples": 1},
+        }
+        reasons = build_reasons(
+            {"front": {"samples": 10, "active_ratio": 0.9, "peak_diff": 9.0,
+                       "max_pct_changed": 30.0}},
+            {}, [], det_by_cam=det_by_cam,
+        )
+        # Detector reasons come first and say which angle to watch.
+        self.assertIn("Person in left_pillar camera in 42 sampled frame(s)", reasons[0])
+        self.assertIn("largest box ~31% of frame", reasons[0])
+        self.assertIn("longest run 9 frames", reasons[0])
+        self.assertTrue(any("Sustained motion in front camera" in r for r in reasons))
 
     def test_detector_boost(self):
         self.assertEqual(detector_boost({}), 0.0)

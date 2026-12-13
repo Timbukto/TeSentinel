@@ -806,11 +806,17 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 )
                 moments_html = f'<div class="moments"><span class="mlabel">Moments</span>{_mbtns}</div>'
             first = cam_files[0]
+            _cm = _metrics_pre.get(cam) or {}
+            _motion_bits = (
+                f" · peak Δ {float(_cm.get('peak_diff') or 0):.1f}"
+                f" · active {float(_cm.get('active_ratio') or 0):.0%}"
+                if _cm else ""
+            )
             panels.append(f"""
 <section class="panel campanel{' active' if cam == best_cam else ''}" data-cam-panel="{html.escape(cam)}">
   <div class="cardhead">
     <div><strong>{html.escape(CAMERA_LABELS.get(cam, cam))}</strong>
-      <span class="sub">{len(cam_files)} segment(s) · {total:.0f}s timeline</span></div>
+      <span class="sub">{len(cam_files)} segment(s) · {total:.0f}s timeline{_motion_bits}</span></div>
   </div>
   <video controls muted playsinline preload="metadata" data-cam="{html.escape(cam)}"
          data-file-id="{first['id']}" src="/events/{event_id}/merged/{quote(cam)}"></video>
