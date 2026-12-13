@@ -53,6 +53,12 @@ class TestWebUi(unittest.TestCase):
 
         self.client = TestClient(create_app(self.library))
 
+    def test_favicon_serves_placeholder_logo(self):
+        r = self.client.get("/favicon.svg")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.content.startswith(b"<svg"))
+        self.assertIn('rel="icon"', self.client.get("/").text)
+
     def test_health_and_queue(self):
         r = self.client.get("/healthz")
         self.assertEqual(r.status_code, 200)

@@ -356,6 +356,7 @@ def _page(title: str, body: str, wide: bool = False) -> HTMLResponse:
         '<meta name="page-type" content="software">'
         '<meta name="site-kind" content="software">'
         '<meta name="description" content="Local review queue for Tesla Sentry events: ranked events, synced cameras, feedback.">'
+        '<link rel="icon" type="image/svg+xml" href="/favicon.svg">'
         f"<title>{html.escape(title)}</title><style>{_CSS}</style></head>"
         f'<body><a class="skip" href="#main">Skip to content</a><main id="main" class="{"wrap wide" if wide else "wrap"}">{body}'
         '<div id="globalZoom" class="hoverzoom" aria-hidden="true"><img alt=""></div>'
@@ -952,6 +953,13 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     lib = Library(library, db_path)
     app = FastAPI(title="Tesla Sentry AI", version=__version__)
     app.state.library = lib
+
+    @app.get("/favicon.svg")
+    def favicon():
+        path = Path(__file__).resolve().parents[2] / "assets" / "logo" / "logo.svg"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="logo not found")
+        return FileResponse(path, media_type="image/svg+xml")
 
     @app.get("/healthz")
     def healthz():

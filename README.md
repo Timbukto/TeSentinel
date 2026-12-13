@@ -1,5 +1,7 @@
 # Tesla Sentry AI
 
+<img src="assets/logo/logo.svg" width="84" alt="Tesla Sentry AI placeholder logo: amber shield with a T and moment dot">
+
 Offline triage for Tesla Sentry/Dashcam clips pulled from the car's USB thumbstick.
 Instead of reviewing every clip of someone opening a neighbouring car door or
 walking past, this tool ranks events by how interesting they look and shows you
