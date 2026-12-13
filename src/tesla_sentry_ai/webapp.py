@@ -71,6 +71,11 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .thumb img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .18s ease}
 .card:hover .thumb img{transform:scale(1.03)}
 .thumbfallback{display:flex;height:100%;align-items:center;justify-content:center;color:var(--mut);font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--panel2)}
+.thumb{position:relative}
+.sheetwrap{position:relative;margin:0}
+.hoverzoom{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(5,6,8,.92);opacity:0;visibility:hidden;transition:opacity .15s ease,visibility .15s ease;pointer-events:none}
+.hoverzoom img{width:auto;height:auto;max-width:min(1400px,96vw);max-height:92vh;object-fit:contain;border:1px solid var(--line);border-radius:6px}
+.thumb:hover .hoverzoom,.thumb:focus-visible .hoverzoom,.sheetwrap:hover .hoverzoom{opacity:1;visibility:visible}
 .cardbody{padding:10px 14px 12px;min-width:0}
 .card .reasons{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .cardhead{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
@@ -464,8 +469,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 next(iter(sheets), None),
             )
             if thumb_cam:
-                thumb = (f'<img src="/events/{e["id"]}/contact/{quote(thumb_cam)}" '
-                         f'alt="" loading="lazy">')
+                _sheet_url = f"/events/{e['id']}/contact/{quote(thumb_cam)}"
+                thumb = (f'<img src="{_sheet_url}" alt="" loading="lazy">'
+                         f'<span class="hoverzoom" aria-hidden="true">'
+                         f'<img src="{_sheet_url}" alt="" loading="lazy"></span>')
             else:
                 thumb = f'<span class="thumbfallback" aria-hidden="true">{score:.0f}</span>'
             bar_w = max(0, min(100, score))
@@ -624,8 +631,11 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             for cam in cams
         )
         sheets = "".join(
-            f'<div><div><strong>{html.escape(cam)}</strong></div>'
-            f'<img class="sheet" src="/events/{event_id}/contact/{quote(cam)}" alt="{html.escape(cam)} contact sheet"></div>'
+            f'<figure class="sheetwrap">'
+            f'<img class="sheet" src="/events/{event_id}/contact/{quote(cam)}" alt="{html.escape(cam)} contact sheet">'
+            f'<span class="hoverzoom" aria-hidden="true">'
+            f'<img src="/events/{event_id}/contact/{quote(cam)}" alt="" loading="lazy"></span>'
+            f'<figcaption class="camlabel">{html.escape(cam)} contact sheet</figcaption></figure>'
             for cam in sorted(event["contact_sheets"], key=lambda c: (CAMERA_ORDER.get(c, 9), c))
         )
         cam_metrics = (event["metrics"] or {}).get("cameras") or {}
