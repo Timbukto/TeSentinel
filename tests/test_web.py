@@ -75,7 +75,9 @@ class TestWebUi(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("Sustained motion in front camera", r.text)
         self.assertIn("<video", r.text)
-        self.assertIn("Play all", r.text)
+        self.assertIn("All angles", r.text)
+        self.assertIn("data-focus-cam", r.text)
+        self.assertNotIn('id="playAll"', r.text)
         self.assertIn('name="verdict"', r.text)
         self.assertIn("/contact/front", r.text)
 

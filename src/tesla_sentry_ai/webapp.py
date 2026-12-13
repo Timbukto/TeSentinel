@@ -37,6 +37,11 @@ CAMERA_ORDER = {
     "front": 0, "left_repeater": 1, "left_pillar": 2,
     "right_repeater": 3, "right_pillar": 4, "back": 5,
 }
+CAMERA_LABELS = {
+    "front": "Front", "back": "Back",
+    "left_repeater": "Left repeater", "left_pillar": "Left pillar",
+    "right_repeater": "Right repeater", "right_pillar": "Right pillar",
+}
 VERDICTS = {"interesting", "boring", "unsure"}
 
 # Design system (design-taste-frontend, software/dev-tool kind): sharp
@@ -48,6 +53,7 @@ _CSS = """
 html{scrollbar-color:#3a4048 var(--bg)}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 .wrap{max-width:1180px;margin:0 auto;padding:28px 20px 72px}
+.wrap.wide{max-width:1600px}
 a{color:var(--blue);text-decoration:none}
 a:hover{text-decoration:underline;text-underline-offset:3px}
 a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
@@ -131,8 +137,12 @@ pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
 .focustab small{color:var(--mut);font-weight:500}
 .focuswrap .campanel{display:none;margin:0}
 .focuswrap .campanel.active{display:block}
-.focuswrap.allcams .campanel{display:block;margin-bottom:14px}
-@media (max-width:900px){.detailgrid{grid-template-columns:1fr}}
+.focuswrap video{max-height:72vh}
+.focuswrap.allcams{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.focuswrap.allcams .campanel{display:block}
+.segbar button.active{border-color:var(--amber);background:var(--panel2)}
+.hint{color:var(--mut);font-size:13px;margin:8px 0 0}
+@media (max-width:900px){.detailgrid{grid-template-columns:1fr}.focuswrap.allcams{grid-template-columns:1fr}}
 @media (max-width:680px){
   .wrap{padding:20px 14px 56px}
   .card{grid-template-columns:112px 1fr}
@@ -157,13 +167,7 @@ document.querySelectorAll('video[data-cam]').forEach(el=>{
   el._seg = cd ? cd.segments[0] : null;
 });
 const allVids = Object.values(players);
-const seek = document.getElementById('seek');
-const scrubbing = {v:false};
 let wantPlaying = false;
-let syncing = false;
-let lastSeekAt = 0;
-const maxTotal = Math.max(0, ...Object.values(camData).map(c=>c.total || 0));
-if(seek) seek.max = maxTotal;
 function visibleVids(){
   if(!focusWrap || focusWrap.classList.contains('allcams')) return allVids;
   const a = document.querySelector('.campanel.active video[data-cam]');
@@ -179,9 +183,15 @@ function globalT(cam){
   const el = players[cam];
   return (el && el._seg ? el._seg.offset : 0) + (el ? (el.currentTime || 0) : 0);
 }
+function markSegButtons(cam, seg){
+  document.querySelectorAll('.segbar [data-seg][data-cam="'+cam+'"]').forEach(b=>{
+    b.classList.toggle('active', parseFloat(b.dataset.offset) === seg.offset);
+  });
+}
 function loadSeg(cam, seg, localT, play){
   const el = players[cam];
   if(!el || !seg) return;
+  markSegButtons(cam, seg);
   if(el._seg && el._seg.file_id === seg.file_id){
     if(localT != null && Math.abs(el.currentTime - localT) > 0.35){ try{ el.currentTime = localT; }catch(e){} }
     if(play && el.paused) el.play().catch(()=>{});
@@ -206,79 +216,25 @@ function syncTo(t, play){
     loadSeg(cam, seg, Math.max(0, t - seg.offset), !!play);
   });
 }
-function withSync(fn){
-  syncing = true;
-  fn();
-  clearTimeout(withSync._t);
-  withSync._t = setTimeout(()=>{ syncing = false; }, 400);
-}
-function syncPlay(){
-  wantPlaying = true;
-  withSync(()=>visibleVids().forEach(x=>{ if(x.paused) x.play().catch(()=>{}); }));
-}
-function syncPause(){
-  wantPlaying = false;
-  withSync(()=>visibleVids().forEach(x=>x.pause()));
-}
-document.getElementById('playAll').addEventListener('click', syncPlay);
-document.getElementById('pauseAll').addEventListener('click', syncPause);
 allVids.forEach(v=>{
   const cam = v.dataset.cam;
-  v.addEventListener('play', ()=>{
-    if(syncing) return;
-    wantPlaying = true;
-    withSync(()=>visibleVids().forEach(x=>{ if(x!==v && x.paused) x.play().catch(()=>{}); }));
-  });
-  v.addEventListener('pause', ()=>{
-    if(syncing || v.ended) return;
-    wantPlaying = false;
-    withSync(()=>visibleVids().forEach(x=>{ if(x!==v) x.pause(); }));
-  });
+  v.addEventListener('play', ()=>{ wantPlaying = true; });
+  v.addEventListener('pause', ()=>{ if(!v.ended) wantPlaying = false; });
   v.addEventListener('loadedmetadata', ()=>{ v._loading = false; });
   v.addEventListener('ended', ()=>{
-    if(syncing) return;
     const segs = camData[cam].segments;
     const i = segs.indexOf(v._seg);
-    if(i >= 0 && i < segs.length - 1) withSync(()=>syncTo(segs[i+1].offset, wantPlaying));
+    if(i < 0 || i >= segs.length - 1) return;
+    if(focusWrap && focusWrap.classList.contains('allcams'))
+      loadSeg(cam, segs[i+1], 0, wantPlaying);
+    else
+      syncTo(segs[i+1].offset, wantPlaying);
   });
-  v.addEventListener('timeupdate', ()=>{
-    const vis = visibleVids();
-    const master = vis[0];
-    if(!master) return;
-    const mc = master.dataset.cam;
-    const mt = globalT(mc);
-    if(!scrubbing.v && seek && document.activeElement!==seek) seek.value = mt;
-    if(syncing || scrubbing.v || vis.length < 2) return;
-    if(cam !== mc && !v._loading && v.readyState >= 2 && Math.abs(globalT(cam) - mt) > 1.2)
-      withSync(()=>syncTo(mt, wantPlaying));
-  });
-});
-function applySeek(){
-  const now = Date.now();
-  if(now - lastSeekAt < 150) return;
-  lastSeekAt = now;
-  withSync(()=>syncTo(parseFloat(seek.value), wantPlaying));
-}
-if(seek){
-  seek.addEventListener('pointerdown', ()=>{ scrubbing.v = true; });
-  seek.addEventListener('pointerup', ()=>{ scrubbing.v = false; });
-  seek.addEventListener('input', ()=>{ scrubbing.v = true; applySeek(); });
-  seek.addEventListener('change', ()=>{ scrubbing.v = false; lastSeekAt = 0; applySeek(); });
-}
-document.getElementById('rate').addEventListener('change', e=>{
-  allVids.forEach(x=>x.playbackRate = parseFloat(e.target.value));
 });
 document.querySelectorAll('[data-seg]').forEach(btn=>{
   btn.addEventListener('click', ()=>{
     wantPlaying = true;
-    withSync(()=>syncTo(parseFloat(btn.dataset.offset), true));
-  });
-});
-document.querySelectorAll('input[data-cam-toggle]').forEach(cb=>{
-  cb.addEventListener('change', ()=>{
-    document.querySelectorAll('[data-cam-panel="'+cb.dataset.camToggle+'"]').forEach(w=>{
-      w.style.display = cb.checked ? '' : 'none';
-    });
+    syncTo(parseFloat(btn.dataset.offset), true);
   });
 });
 const focusTabs = Array.from(document.querySelectorAll('[data-focus-cam]'));
@@ -293,8 +249,7 @@ function setFocus(cam){
     b.classList.toggle('active', on);
     b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
-  if(focusWrap && !focusWrap.classList.contains('allcams'))
-    withSync(()=>syncTo(t, wasPlaying));
+  if(focusWrap && !focusWrap.classList.contains('allcams')) syncTo(t, wasPlaying);
 }
 focusTabs.forEach(b=>b.addEventListener('click', ()=>{
   if(focusWrap) focusWrap.classList.remove('allcams');
@@ -305,7 +260,10 @@ if(showAllBtn && focusWrap) showAllBtn.addEventListener('click', ()=>{
   const on = focusWrap.classList.toggle('allcams');
   showAllBtn.textContent = on ? 'Focus best camera' : 'All angles';
   showAllBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-  if(on){ const cur = document.querySelector('.campanel.active video[data-cam]'); withSync(()=>syncTo(cur ? globalT(cur.dataset.cam) : 0, wantPlaying)); }
+  if(on){
+    const cur = document.querySelector('.campanel.active video[data-cam]');
+    syncTo(cur ? globalT(cur.dataset.cam) : 0, wantPlaying);
+  }
 });
 
 """
@@ -352,7 +310,7 @@ document.querySelectorAll('[data-zoom-src]').forEach(el=>{
 """
 
 
-def _page(title: str, body: str) -> HTMLResponse:
+def _page(title: str, body: str, wide: bool = False) -> HTMLResponse:
     doc = (
         "<!DOCTYPE html>\n"
         '<html lang="en" data-type="software" data-radius="sharp">'
@@ -362,7 +320,7 @@ def _page(title: str, body: str) -> HTMLResponse:
         '<meta name="site-kind" content="software">'
         '<meta name="description" content="Local review queue for Tesla Sentry events: ranked events, synced cameras, feedback.">'
         f"<title>{html.escape(title)}</title><style>{_CSS}</style></head>"
-        f'<body><a class="skip" href="#main">Skip to content</a><main id="main" class="wrap">{body}'
+        f'<body><a class="skip" href="#main">Skip to content</a><main id="main" class="{"wrap wide" if wide else "wrap"}">{body}'
         '<div id="globalZoom" class="hoverzoom" aria-hidden="true"><img alt=""></div>'
         f"<script>{_ZOOM_JS}</script></main></body></html>"
     )
@@ -700,7 +658,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             panels.append(f"""
 <section class="panel campanel{' active' if cam == best_cam else ''}" data-cam-panel="{html.escape(cam)}">
   <div class="cardhead">
-    <div><strong>{html.escape(cam)}</strong>
+    <div><strong>{html.escape(CAMERA_LABELS.get(cam, cam))}</strong>
       <span class="sub">{len(cam_files)} segment(s) · {total:.0f}s timeline</span></div>
   </div>
   <video controls muted playsinline preload="metadata" data-cam="{html.escape(cam)}"
@@ -715,7 +673,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             + (f'<img src="/events/{event_id}/contact/{quote(cam)}" alt="" loading="lazy">'
                if cam in (event["contact_sheets"] or {})
                else f'<span aria-hidden="true">{html.escape(cam[:2].upper())}</span>')
-            + f'<span>{html.escape(cam)}</span><small>{len(cam_data[cam]["segments"])} seg</small></button>'
+            + f'<span>{html.escape(CAMERA_LABELS.get(cam, cam))}</span><small>{len(cam_data[cam]["segments"])} seg</small></button>'
             for cam in cams
         )
         sheets = "".join(
@@ -766,16 +724,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       {focus_tabs}
       <button id="showAll" type="button" aria-pressed="false">All angles</button>
     </div>
-    <div class="controls">
-      <button id="playAll" type="button">▶ Play all</button>
-      <button id="pauseAll" type="button">⏸ Pause all</button>
-      <label>Seek <input id="seek" type="range" min="0" max="0" step="0.1" value="0" style="width:260px"></label>
-      <label>Speed <select id="rate">
-        <option value="0.5">0.5×</option><option value="1" selected>1×</option>
-        <option value="2">2×</option><option value="4">4×</option></select></label>
-      {toggles}
-    </div>
     <div id="camwrap" class="focuswrap">{''.join(videos) if videos else '<p>No video files recorded for this event.</p>'}</div>
+    <p class="hint">One angle at a time, full width. Use the player's own controls to play/seek
+    within a minute, the time buttons to jump between minutes, and Moments to jump straight to the action.
+    All angles shows every view at once.</p>
   </div>
   <aside class="sidecol">
     <section class="panel">
@@ -803,7 +755,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 <script id="cam-segments" type="application/json">{json.dumps(cam_data).replace("</", "<\\/")}</script>
 <script>{_SYNC_JS}</script>
 """
-        return _page(f"Event #{event_id} {event['name']}", body)
+        return _page(f"Event #{event_id} {event['name']}", body, wide=True)
 
     @app.post("/events/{event_id}/feedback")
     def post_feedback(event_id: int, verdict: str = Form(...), note: str = Form(default="")):
