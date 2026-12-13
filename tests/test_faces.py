@@ -411,8 +411,34 @@ class TestNotLikeUsValidation(unittest.TestCase):
         self.assertTrue(updated["adult_consent"])
         sel = faces.load_selections(self.library)["photos/kid.jpg"]
         self.assertIn("consent_override_at", sel)
-        self.assertFalse(sel["minor_at_enrollment"])
+        self.assertNotIn("minor_at_enrollment", sel)
+        self.assertNotIn("adult_from", sel)
         self.assertNotIn("minor", sel)
+
+    def test_dropped_minor_consent_converges_to_plain_adult(self):
+        # A minor whose adult_from month has passed has dropped; recording
+        # the 18+ consent keeps the enrollment with only the consent
+        # stamp remaining — the birth-derived drop date is cleared, so
+        # the stored profile is a plain adult.
+        self._photo("kid.jpg")
+        faces.save_selection(self.library, "photos/kid.jpg", "kidtwo",
+                             label="Kid Two", birth_year_month="2007-11")
+        entry = next(e for e in faces.person_details(self.library)
+                     if e["person"] == "kidtwo")
+        self.assertTrue(entry["dropped"])
+        updated = faces.update_person_birth_month(
+            self.library, "kidtwo", minor=False, adult_consent=True)
+        self.assertFalse(updated["minor"])
+        self.assertFalse(updated["dropped"])
+        self.assertTrue(updated["adult_consent"])
+        self.assertEqual(updated["birth_year_month"], "")
+        sel = faces.load_selections(self.library)["photos/kid.jpg"]
+        self.assertIn("consent_override_at", sel)
+        self.assertNotIn("adult_from", sel)
+        self.assertNotIn("minor_at_enrollment", sel)
+        self.assertNotIn("minor", sel)
+        self.assertIn("photos/kid.jpg",
+                      faces.enrollable_selections(self.library))
 
     def test_remove_person_untags_everything(self):
         self._photo("a.jpg")

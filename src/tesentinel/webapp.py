@@ -1897,7 +1897,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         birth month/year. Everyone else is a consenting adult.
         """
         _show_birth = bool(_pd["minor"] and not _pd["dropped"])
-        _show_consent = bool(_pd["dropped"] or _pd["adult_consent"])
+        # The consent override is only offered while actionable (dropped
+        # at 18 without consent). Once recorded, the profile is a plain
+        # adult again and the override row disappears.
+        _show_consent = bool(_pd["dropped"])
         _minor_checked = " checked" if _show_birth else ""
         _saved_minor = "1" if _show_birth else "0"
         _checked = " checked" if _pd["adult_consent"] else ""

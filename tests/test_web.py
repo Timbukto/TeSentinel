@@ -441,9 +441,14 @@ class TestWebUi(unittest.TestCase):
                                    "adult_consent": "1"})
         self.assertEqual(r.status_code, 200)
         self.assertFalse(r.json()["minor"])
+        self.assertTrue(r.json()["adult_consent"])
+        self.assertFalse(r.json()["dropped"])
         sel = faces.load_selections(self.library)["photos/r1.jpg"]
+        # Consent converges to a plain adult: the stamp permanently
+        # records the transition; birth-derived fields are cleared.
         self.assertIn("consent_override_at", sel)
-        self.assertFalse(sel["minor_at_enrollment"])
+        self.assertNotIn("adult_from", sel)
+        self.assertNotIn("minor_at_enrollment", sel)
 
         # Remove (API) untags everything and drops the slot everywhere.
         r = self.client.post("/faces/person-remove",

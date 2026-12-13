@@ -525,8 +525,9 @@ def update_person_birth_month(library: str | Path, person: str,
     is optional and only meaningful for minors who want automatic drop-off
     at 18 — the exact day is never stored, only the derived ``adult_from``
     month. Marking a minor as an adult requires ``adult_consent``
-    (the UI confirms it); it records that person's adult consent and keeps
-    any existing ``adult_from`` as history (consent prevents the drop).
+    (the UI confirms it); the consent timestamp permanently records the
+    transition, while the birth-derived ``adult_from`` is cleared — from
+    then on the profile is a plain consenting adult.
     With ``minor=None`` the legacy birth-month-only behaviour is preserved.
     Applied to every selection of the person and mirrored onto their
     roster entry (so roster-only members can be configured before tagging).
@@ -582,6 +583,15 @@ def update_person_birth_month(library: str | Path, person: str,
                 if adult_consent:
                     cfg.setdefault("consent_override_at",
                                    now.isoformat(timespec="seconds"))
+                # Converge to a plain adult once consent exists (given now
+                # or recorded earlier): the consent stamp permanently
+                # records the minor->adult transition, but the birth-
+                # derived drop date has served its purpose — clear it (and
+                # the enrollment-time marker) so the stored profile is
+                # indistinguishable from an adult never enrolled as a minor.
+                if adult_consent or cfg.get("consent_override_at"):
+                    cfg.pop("adult_from", None)
+                    cfg.pop("minor_at_enrollment", None)
             else:  # legacy: birth month / consent only
                 if adult_from:
                     cfg["adult_from"] = adult_from

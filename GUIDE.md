@@ -386,7 +386,9 @@ creates the next auto-numbered slot, and preset roles cover a fresh
 library). One slot can tag any number of that person's enrollment photos
 and crops. For under-18s only, tick **Minor** on their enrollment photo and
 add their birth month/year (never the exact day — only the derived month
-they turn 18 is stored); everyone else is a consenting adult.
+they turn 18 is stored, and only while they are a minor: recording the
+18+ consent clears it, leaving a plain adult profile); everyone else is
+a consenting adult.
 Configuration never appears on footage-crop cards. Renaming a person on
 their photo updates all their tagged photos in place; untagging a person's
 last photo removes them from the dropdowns. At the start of that month the enrollment is dropped
