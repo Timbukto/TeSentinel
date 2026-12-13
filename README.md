@@ -8,7 +8,7 @@ car door or walking past, this tool ranks events by how interesting they look
 and shows you a short review queue first — with reasons. **It never deletes or
 modifies your original footage.**
 
-<p align="center"><img src="assets/marketing/red-tesla-no-front-plate.jpg" width="860" alt="Red Tesla front three-quarter in a parking lot with no front license plate, captured by TeSentinel Sentry review"></p>
+<p align="center"><img src="assets/marketing/app-event80-top-moment.jpg" width="860" alt="TeSentinel top-moment sign-off playing a red Tesla front three-quarter with no front license plate, badges for Somewhat Interesting, Concern Medium and Possible Ding visible"></p>
 
 > Unofficial community project — not affiliated with or endorsed by Tesla, Inc.
 > "Tesla" and "Sentry Mode" are trademarks of Tesla, Inc.; they are used here
