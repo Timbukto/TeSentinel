@@ -186,6 +186,37 @@ grid), score, tier, the top reasons — which name the camera angle — and badg
 for your saved labels. Hover a thumbnail for a fullscreen preview. Most cards
 can be dispositioned in seconds from the thumbnail + reasons alone.
 
+**Same-spot routine (market days).** A busy parking spot generates a whole
+*session* of near-identical triggers — a supermarket afternoon can be dozens
+of events against one background. When some of those are already labelled
+boring, the queue’s **Same-spot routine** panel groups each spot cluster
+(front-camera background similarity `d < 0.06`) and offers one button per
+cluster: it labels the cluster’s still-unlabelled, non-erratic direct
+neighbours of a boring anchor `boring`/`none` in one click — the routine
+baseline. Events already labelled otherwise (e.g. one interesting find) and
+erratic-looking exceptions (violent spike or sustained close presence) are
+named in the panel and never touched; those few stay yours to review
+individually. On an event page, **Top moment sign-off** carries the same
+bulk with it: tick *also label similar events boring* (on by default when
+candidates exist) and signing the anchor off labels its routine neighbours
+in the same submit. Same spot never means same verdict for an exception —
+it means you stop paying full price for every repetition.
+
+**Visits: arrival → interval → departure.** The panel splits each spot into
+*visits* (events ≤45 minutes apart; a longer silence is a new visit). For a
+busy-spot visit, review in this order and stop after step 3:
+
+1. **Arrival** — the session’s first event (parking/approach; Family-tag it
+   here if the household arrival is noted).
+2. **Departure** — the session’s last event (leaving; likewise Family only
+   for a noted departure).
+3. **Top few between** — at most the top 3 unlabelled interior events by
+   score (plus any erratic exceptions the panel names — never bulk-skip a
+   violent/sustained one unexamined).
+4. Everything else in between is the routine baseline: the panel’s one
+   click labels it boring, or it can wait unlabelled without costing you a
+   viewing. A 48-trigger market afternoon is a 5-event review, not 48.
+
 ### 6.2 Watch one angle, maximized
 
 An event is a Tesla bundle: ~9–11 one-minute segments × up to 6 angles
@@ -236,6 +267,17 @@ Judge the **whole event** (Camera = Whole event, the default):
   No single metadata field proves phone-key presence; combined vehicle-state
   transitions plus context are as close as pixels get.
 - Suspected tampering: **interesting/very + high concern**.
+- **Family is identity, not interest.** Set Tag = **Family** only for your household's
+  **arrival/departure** at the car (approaching, loading, getting in/out, driving away —
+  noted from the footage), not merely for family being in frame at a spot. It pairs with
+  any Interest verdict and never changes Concern
+  (still judge that as-if-stranger). In practice family at the car almost always
+  produces the interesting captures (doors opening, handles, loading), so the
+  top-moment **Family** button presets exactly that in one click;
+  use Boring + Family only for a routine arrival you want marked as yours
+  without the interest. Family-tagged events double as familiar-face
+  calibration exemplars (bulk-protected until the pattern has ≥3 labelled
+  examples, like other guidance patterns).
 
 Add a short note (“cat in right repeater”, “owner cleaning”, “biker — low threat”). Notes and labels are the calibration dataset.
 
@@ -325,6 +367,88 @@ remove to trash — the retained label/metric record is the contribution.
 > filter rules, and labelled-feature findings described in issues/PRs —
 > never uploaded footage or templates.
 
+**Negative validation (“Not like us”) stores numbers, not faces.** The
+Face enrollment page keeps its **Not like us** button, but that tag is
+test-only and is never an enrollment: no template is built from a
+“Not like us” face, and strangers are never added to the family gallery a
+matcher compares against. A validation run scores each tagged crop in
+memory against the family templates, folds the result into aggregate-only
+statistics (a score histogram plus false-accept counts per model/threshold,
+in `face_enrollment/validation_stats.json` — no embeddings, no per-sample
+scores, no image keys), then discards the embedding, removes the tag, and
+deletes the footage-crop copy. Unconsumed “Not like us” tags expire after
+30 days and their crops are purged with them. Enrolled family templates,
+by contrast, are built only from photos of people who consented to be
+enrolled in that library, and can be withdrawn the same way. A child's
+enrollment may optionally carry their birth month/year (never the exact
+day — only the derived month they turn 18 is stored); at the start of that
+month the enrollment is dropped automatically unless an 18+ consent
+override — that person's own adult consent to stay enrolled — has been
+recorded. (California
+note: CCPA duties attach to covered *businesses*; biometric processing
+that uniquely identifies a consumer is “sensitive personal information”
+there, and the “publicly available” exclusion does not cover biometrics
+collected without the person’s knowledge — the aggregate-only design above
+keeps strangers out of that category entirely. Business users should
+confirm their own CCPA obligations.)
+
+### 6.5 Agent-assisted review (optional, token-budgeted)
+
+A vision-capable agent can pre-review screenshots and propose labels —
+**entirely optional**: TeSentinel is fully usable with no agent at all,
+and this layer is an opt-in shortcut on top of the deterministic workflow,
+never instead of the owner’s judgement. Only use it when you have tokens
+to spare and consent (step 7) is sorted:
+
+1. **Deterministic first, tokens second.** Same-spot routine clusters,
+   erratic/long-visit exceptions, and family arrival/departure marking are
+   handled in the UI (§6.1, §6.3) at zero token cost. Don’t spend agent
+   tokens on events the Same-Spot Routine panel can already bulk-label.
+2. **Generate a bounded pack:** `agent-pack --smart-select --hero-only
+   --limit N` writes `reports/agent_review.md` embedding the striking
+   frame per event (contact-sheet fallback for older analyses), detector
+   peaks with timestamps, same-spot context, and a token estimate.
+   `--smart-select` prioritises events with no boring same-spot neighbour.
+3. **Describe the moment, then tag from the description.** The agent’s
+   most valuable output is a plain-words transcription of the critical
+   keyframe moment (who/what, action, position vs the car, any contact;
+   camera + approximate time) plus risk flags (close proximity, panel
+   contact, door swing, erratic motion, close vehicle pass). Tags must
+   follow from that description: visible contact → `definite_ding` +
+   high concern; door swing that might reach the car → `possible_ding` +
+   medium; repeated close proximity without touch → interesting +
+   medium; a vehicle-pass spike → interesting/low, never “violent
+   person”. Descriptions describe observable action only — never intent
+   or identity — and land verbatim in the applied note.
+4. **Proposals, not labels.** The agent fills each verdict block
+   (moment, risk flags, interest × concern, camera, door tag, separate
+   interest/concern confidences). `agent-import` validates them and prints
+   `feedback` commands; nothing is recorded until the owner approves.
+   Applied agent notes are prefixed `agent:` with confidences, so the
+   calibration record always shows provenance.
+5. **Link every event reference.** Agents must link events directly —
+   `[#79](http://127.0.0.1:18765/events/79)` — never bare IDs the owner
+   then has to hunt for. The queue’s **Next Unreviewed** button jumps to
+   the highest-priority unlabelled event in queue order.
+6. **Privacy/token honesty:** a cloud agent spends tokens *and* receives
+   the frames. Keep packs small, prefer local agents where possible, and
+   never commit or share a pack. Agents describe behaviour from stills;
+   they never claim identity — Family tags stay human-attested from
+   arrival/departure context (§6.3), which beats face matching at
+   Sentry resolution anyway.
+7. **Informed consent before tokens.** TeSentinel sends nothing itself —
+   *you* disclose frames by opening a pack with an agent. Packs can show
+   you, family members and children, neighbours, strangers and plates.
+   Before using a cloud LLM, tell the adults who may appear what will be
+   sent, to which provider, and why, and get their informed consent for
+   that provider/purpose (for minors, a guardian decision); if anyone
+   objects, don’t send those events — local agent or web UI only. Check
+   the provider’s retention/logging/training terms and choose the most
+   private settings available. Never put face-enrollment photos
+   (visa/passport photos) or templates in a pack — event frames only.
+   The pack header repeats this consent notice at the point of use; it is
+   product information, not legal advice.
+
 ## 7. Retention: save almost nothing, safely
 
 Intended long-term rule: **keep footage only if it is very interesting, a genuine concern, or a guidance exemplar** (a label/score disagreement or novel subject that teaches the filters — protected from *bulk* removal until its pattern has ≥3 labelled examples, then it retires like the rest).
@@ -391,3 +515,5 @@ force-push). Run the suite locally first:
 - **Interest / Concern** — your two labelling axes (§6.3). Interest ≠ threat.
 - **Guidance exemplar** — a labelled event whose pattern (label/score disagreement or novel subject) still teaches the filters; bulk-protected until redundant (≥3 labelled examples of its pattern).
 - **Trash** — 30-day restorable holding area for removed library footage.
+- **Repeater camera (Left/Right repeater)** — Tesla’s front-fender side camera, looking *rearward* along the car’s side (the blind-spot view). Tesla clip-view lists sometimes call these simply Left/Right.
+- **Pillar camera (Left/Right pillar)** — the B-pillar camera between the doors, looking *forward* along the doors — the angle that shows neighbouring door swings and possible dings.

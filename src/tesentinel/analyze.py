@@ -135,6 +135,13 @@ def build_detector(config: dict) -> tuple[Optional[YoloDetector], Optional[str]]
         return None, f"detector unavailable, motion-only fallback: {exc}"
 
 
+# Labels whose box size counts toward proximity scoring. Vehicles are
+# deliberately excluded: in a busy lot/road, passing cars routinely fill
+# 80%+ of a fisheye frame and must not masquerade as a close person of
+# interest (they still register via motion). Persons and animals count.
+PROXIMITY_LABELS = {"person", "dog", "cat", "horse"}
+
+
 def _detector_features(per_camera_detections: dict[str, list[list[dict]]]) -> dict[str, Any]:
     person_samples = 0
     total_samples = 0
@@ -157,7 +164,11 @@ def _detector_features(per_camera_detections: dict[str, list[list[dict]]]) -> di
                 streak = 0
                 for d in dets:
                     by_label[d["label"]] = by_label.get(d["label"], 0) + 1
-                    max_area = max(max_area, float(d["area_fraction"]))
+                    # Vehicles passing close are routine traffic: they still
+                    # register in counts/motion, but their box size must not
+                    # inflate proximity scoring (see PROXIMITY_LABELS).
+                    if d["label"] in PROXIMITY_LABELS:
+                        max_area = max(max_area, float(d["area_fraction"]))
     return {
         "samples_with_person": person_samples,
         "total_samples": total_samples,

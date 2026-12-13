@@ -19,10 +19,10 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
-from . import __version__, db, library_manage
+from . import __version__, db, faces, library_manage
 
 try:
-    from fastapi import FastAPI, Form, HTTPException, Query
+    from fastapi import FastAPI, Form, HTTPException, Query, Request
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 except ImportError as exc:  # pragma: no cover - exercised via CLI hint
     raise ImportError(
@@ -45,6 +45,17 @@ CAMERA_LABELS = {
     "left_repeater": "Left repeater", "left_pillar": "Left pillar",
     "right_repeater": "Right repeater", "right_pillar": "Right pillar",
 }
+# Orientation gloss for the tab tooltips: repeater = front-fender camera
+# looking rearward along the side; pillar = B-pillar camera looking
+# forward along the doors (the door-ding angle).
+CAMERA_HINTS = {
+    "front": "Forward-facing camera",
+    "back": "Rear camera above the plate",
+    "left_repeater": "Left front-fender repeater camera — looks rearward along the left side",
+    "right_repeater": "Right front-fender repeater camera — looks rearward along the right side",
+    "left_pillar": "Left B-pillar camera — looks forward along the left doors (door-ding angle)",
+    "right_pillar": "Right B-pillar camera — looks forward along the right doors (door-ding angle)",
+}
 VERDICTS = {"boring", "somewhat_interesting", "interesting", "very_interesting", "unsure"}
 VERDICT_LABELS = {
     "boring": "Boring",
@@ -54,14 +65,17 @@ VERDICT_LABELS = {
     "unsure": "Unsure",
 }
 CONCERNS = {"none", "low", "medium", "high", "unknown"}
-FEEDBACK_TAGS = {"possible_ding", "door_no_risk", "definite_ding"}
+FEEDBACK_TAGS = {"possible_ding", "door_no_risk", "definite_ding", "family"}
 TAG_LABELS = {
     "possible_ding": "Possible ding — can't tell",
     "door_no_risk": "Door open — no risk",
     "definite_ding": "Door ding — contact visible",
+    # Identity, not interest: pair with any verdict (a family member opening
+    # doors can be visually interesting; a routine arrival can be boring).
+    "family": "Family — my family in frame",
 }
 TAG_BADGE_CLASSES = {"possible_ding": "possding", "door_no_risk": "norisk",
-                     "definite_ding": "defding"}
+                     "definite_ding": "defding", "family": "family"}
 # Event-level aggregation across whole-event and per-camera labels:
 # interest = max ranked verdict (unsure never outranks a real judgement),
 # concern = max ranked known concern. Latest-wins hid e.g. a cat seen in
@@ -86,6 +100,12 @@ h1{font-size:27px;line-height:1.15;letter-spacing:-.01em;margin:6px 0 10px}
 h2{font-size:17px;margin:0}
 h3{font-size:15px}
 .eyebrow{font-size:11px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;color:var(--amber);margin:0}
+.brandrow{display:flex;align-items:center;gap:14px}
+.brandlogo{width:44px;height:44px;flex:none}
+.brandrow h1{margin:2px 0 0}
+.nextbtn{display:inline-block;padding:10px 14px;border:1px solid var(--amber);border-radius:6px;color:var(--ink);text-decoration:none;font-weight:700;background:var(--panel2)}
+.nextbtn:hover{background:#2a2113}
+.bulkrow{margin:14px 0 0}
 .sub{color:var(--mut);max-width:72ch}
 .skip{position:absolute;left:-9999px;top:0;background:var(--amber);color:#111;padding:10px 14px;font-weight:700;z-index:20}
 .skip:focus{left:12px;top:12px}
@@ -113,6 +133,15 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .titlerow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
 .titlerow h2 a{color:var(--ink)}
 .titlerow h2 a:hover{color:var(--amber)}
+.eventtime{color:var(--mut);font-size:13px;margin:3px 0 0}
+.facegrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin:14px 0}
+.facecard{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px;margin:0;scroll-margin-top:80px}
+.facecard img{width:100%;height:190px;object-fit:contain;display:block;background:#000;border-radius:4px}
+.facecard .fname{font-size:11px;color:var(--mut);word-break:break-all;margin:8px 0}
+.facecard form{display:flex;flex-wrap:wrap;gap:6px}
+.facecard form+form{margin-top:6px}
+.facecard button{cursor:pointer}
+.facecard button[aria-pressed="true"]{background:var(--amber);color:#111;border-color:var(--amber)}
 .score{font-size:24px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
 .score small{font-size:12px;color:var(--mut);font-weight:600}
 .badge{display:inline-block;padding:3px 8px;border-radius:4px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
@@ -135,6 +164,7 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .possding{background:#854d0e;color:#fff}
 .norisk{background:#374151;color:#d1d5db}
 .defding{background:#b91c1c;color:#fff}
+.family{background:#14532d;color:#bbf7d0}
 .segbar button.erraticseg{border-color:#b91c1c;background:#2a1215}
 .moments button.erraticbtn{border-color:#b91c1c;background:#2a1215}
 #camwrap.erratic-only .moments button:not(.erraticbtn){display:none}
@@ -160,6 +190,8 @@ button:hover{background:#262b31;transform:translateY(-1px)}
 button:active{transform:translateY(0) scale(.98)}
 input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--amber)}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px 18px;margin:14px 0}
+.spotpanel summary{cursor:pointer}
+.spotpanel .cardhead{margin:8px 0}
 .sheetsdetails summary{cursor:pointer;font-weight:600}
 .sheetsdetails summary h2{display:inline}
 .campanel{margin:0}
@@ -179,6 +211,12 @@ table{border-collapse:collapse;width:100%;background:var(--panel)}
 td,th{border-bottom:1px solid var(--line);padding:8px 12px;font-size:13px;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap}
 th{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--mut);background:var(--panel2)}
 .nav{display:flex;justify-content:space-between;gap:12px;margin:10px 0;font-size:14px}
+.tagbar{flex-wrap:wrap;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+.tagbar .tagprog{color:var(--mut);text-align:center}
+.tagbar .tagprog strong{color:var(--ink)}
+.topmoment{margin:10px 0}
+.topmoment video{width:100%;max-height:340px;background:#000;display:block}
+.topmoment .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center}
 .back{font-size:14px}
 .feedbackform{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
 .err{color:#f87171}
@@ -353,6 +391,121 @@ document.querySelectorAll('[data-zoom-src]').forEach(el=>{
 """
 
 
+# In-place face tagging: POST via fetch so the page never reloads — focus
+# stays on the clicked button and scroll position is preserved while
+# working through a grid of cards. Falls back to a normal form submit
+# (redirect back to the same card's anchor) when fetch fails / JS is off.
+_FACE_TAG_JS = """
+function _birthRevert(form,msg){
+  const m=form.querySelector('input[name="birth_year_month"]');
+  const cb=form.querySelector('input[name="adult_consent"]');
+  if(m) m.value=form.dataset.savedMonth||'';
+  if(cb) cb.checked=form.dataset.savedChecked==='1';
+  const s=form.querySelector('.birthsaved');
+  if(s) s.textContent=msg;
+}
+document.querySelectorAll('.facecard form').forEach(form=>{
+  form.addEventListener('submit', async ev=>{
+    ev.preventDefault();
+    const card=form.closest('.facecard');
+    const isBirth=form.classList.contains('birthmonth-form');
+    if(isBirth && form.dataset.saving){ form.dataset.pending='1'; return; }
+    if(isBirth){ form.dataset.saving='1'; const s0=form.querySelector('.birthsaved'); if(s0) s0.textContent='Saving…'; }
+    try{
+      // FormData needs the submitter, or the clicked button's name/value
+      // (person=you/not_us/...) is missing and the tag would be cleared.
+      // Set it explicitly too: synthetic/rapid clicks can lose the
+      // submitter during async body serialization.
+      const data=ev.submitter?new FormData(form, ev.submitter):new FormData(form);
+      if(ev.submitter && ev.submitter.value!==undefined) data.set('person', ev.submitter.value);
+      const r=await fetch(form.getAttribute('action'),{method:'POST',body:data,headers:{'Accept':'application/json'}});
+      if(!r.ok){
+        if(isBirth){
+          let detail='save failed ('+r.status+')';
+          try{ const e=await r.json(); if(e&&e.detail) detail=String(e.detail); }catch(_){}
+          _birthRevert(form,'Not saved: '+detail);
+          return;
+        }
+        throw new Error('tag failed: '+r.status);
+      }
+      const d=await r.json();
+      card.dataset.person=d.person||'';
+      const badge=card.querySelector('.facebadge');
+      if(badge){ badge.textContent=d.label||'Untagged'; badge.className='badge facebadge '+(d.person?'fb-interesting':'fb-unsure'); }
+      const bf=card.querySelector('.birthmonth-form');
+      if(bf) bf.style.display=(d.person && d.person!=='not_us')?'':'none';
+      if(isBirth){
+        const m=form.querySelector('input[name="birth_year_month"]');
+        const cb=form.querySelector('input[name="adult_consent"]');
+        if(m) form.dataset.savedMonth=m.value;
+        if(cb) form.dataset.savedChecked=cb.checked?'1':'0';
+        const s=form.querySelector('.birthsaved');
+        if(s&&d.person) s.textContent='Saved ✓';
+      }
+      card.querySelectorAll('button[name="person"]').forEach(b=>{
+        if(b.value!=='named') b.setAttribute('aria-pressed', b.value===d.person?'true':'false');
+      });
+      const namedInput=card.querySelector('input[name="person_name"]');
+      if(namedInput) namedInput.value='';
+      const countsEl=document.getElementById('facecounts');
+      if(countsEl&&d.counts){
+        countsEl.textContent=Object.entries(d.counts)
+          .map(([k,v])=>(d.labels&&d.labels[k]?d.labels[k]:k)+' \\u00d7'+v).join(', ');
+      }
+    }catch(e){
+      if(isBirth){ _birthRevert(form,'Not saved: network error'); return; }
+      form.submit();
+    }finally{
+      if(isBirth){
+        form.dataset.saving='';
+        if(form.dataset.pending){ form.dataset.pending=''; form.requestSubmit(); }
+      }
+    }
+  });
+});
+// Birth month/year + consent override autosave — no Save button needed.
+// The segmented month picker fires change/input mid-entry (e.g. month typed,
+// year not yet), so month edits only autosave once the value is complete;
+// a cleared/incomplete value flushes on focus-out instead. Checkbox toggles
+// autosave immediately (unless the month is mid-entry, then focus-out wins).
+document.querySelectorAll('.birthmonth-form').forEach(form=>{
+  const month=form.querySelector('input[name="birth_year_month"]');
+  let timer=null;
+  const complete=()=> !!month && /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month.value);
+  const submit=()=>{
+    const s=form.querySelector('.birthsaved');
+    if(s) s.textContent='Saving…';
+    if(typeof form.requestSubmit==='function') form.requestSubmit();
+    else form.submit();
+  };
+  const schedule=()=>{
+    if(timer) clearTimeout(timer);
+    timer=setTimeout(()=>{ timer=null; if(complete()) submit(); }, 700);
+  };
+  form.addEventListener('input', ev=>{
+    if(ev.target===month && complete()) schedule();
+  });
+  form.addEventListener('change', ev=>{
+    if(timer){ clearTimeout(timer); timer=null; }
+    if(ev.target===month){
+      if(complete()) submit();
+      return; // incomplete or cleared-while-focused: focusout flushes
+    }
+    if(month && month.value && !complete()) return;
+    submit();
+  });
+  form.addEventListener('focusout', ev=>{
+    if(ev.target!==month) return;
+    if(timer){ clearTimeout(timer); timer=null; }
+    if(month.value===(form.dataset.savedMonth||'')) return;
+    if(complete() || month.value===''){ submit(); return; }
+    const s=form.querySelector('.birthsaved');
+    if(s) s.textContent='Enter both month and year';
+  });
+});
+"""
+
+
 def _page(title: str, body: str, wide: bool = False) -> HTMLResponse:
     doc = (
         "<!DOCTYPE html>\n"
@@ -382,12 +535,33 @@ def _fmt12(dt: datetime) -> str:
     return s[1:] if s.startswith("0") else s
 
 
-def _event_display_time(name: str) -> str:
+def _parse_event_dt(name: str) -> Optional[datetime]:
     try:
-        dt = datetime.strptime(name[:19], "%Y-%m-%d_%H-%M-%S")
+        return datetime.strptime(name[:19], "%Y-%m-%d_%H-%M-%S")
     except (ValueError, TypeError):
+        return None
+
+
+def _event_display_time(name: str) -> str:
+    dt = _parse_event_dt(name)
+    if dt is None:
         return ""
     return f"{dt:%a, %b} {dt.day}, {dt.year} · {_fmt12(dt)}"
+
+
+def _norm_search(text: str) -> str:
+    """Lowercase alphanumeric-only form, so 'Dec 6', '2026-12-06' and
+    '12:42 PM' all match the same event however they are punctuated."""
+    return "".join(ch for ch in (text or "").lower() if ch.isalnum())
+
+
+def _event_matches_search(event: dict[str, Any], q: str) -> bool:
+    needle = _norm_search(q)
+    if not needle:
+        return True
+    haystack = _norm_search(event.get("name") or "") + _norm_search(
+        _event_display_time(event.get("name") or ""))
+    return needle in haystack
 
 
 def _is_reanalysed(e: dict[str, Any]) -> bool:
@@ -491,12 +665,15 @@ def _guidance_patterns(e: dict[str, Any]) -> set[str]:
         patterns.add("possible_ding")
     if "definite_ding" in tags:
         patterns.add("definite_ding")
+    if "family" in tags:
+        patterns.add("family")
     notes = " ".join((fb.get("note") or "").lower() for fb in (e.get("feedback") or []))
     owner_markers = ("owner", "myself", "it is me", "this is me", "facial",
                      "washing my", "cleaning my", "wash my",
                      "my wife", "my husband", "my daughter", "my son",
                      "family", "my vehicle", "my car")
-    if any(m in notes for m in owner_markers) and e.get("latest_concern") in ("medium", "high"):
+    if (any(m in notes for m in owner_markers) or "family" in tags) \
+            and e.get("latest_concern") in ("medium", "high"):
         patterns.add("owner_activity")
     return patterns
 
@@ -521,6 +698,8 @@ def _guidance_reasons(e: dict[str, Any]) -> list[str]:
         reasons.append("possible door ding — angle cannot confirm or deny contact")
     if "definite_ding" in patterns:
         reasons.append("confirmed door contact visible in footage")
+    if "family" in patterns:
+        reasons.append("family in frame — familiar-face calibration exemplar")
     if "owner_activity" in patterns:
         reasons.append("owner activity (washing/loading) judged as-if-stranger "
                        "— keep as exemplar until owner-context handling exists")
@@ -563,50 +742,83 @@ def _bulk_eligible(e: dict[str, Any], labelled_events: list[dict[str, Any]]) -> 
     return True
 
 
-def _camera_person_reasons(metrics: Any) -> list[str]:
-    """Per-camera person reasons derived from stored detection series.
+def _derived_reason_entries(metrics: Any) -> list[tuple[float, int, str, bool]]:
+    """Per-camera detector reasons derived from stored detection series.
 
     Older analyses only stored a global detector aggregate; the per-camera
     series persisted by newer runs lets the UI name the exact angle(s)
-    where a person appeared, without re-decoding any footage.
+    where a person (or a transient large close object) appeared, without
+    re-decoding any footage. Returns (area, count, text, significant)
+    sorted by area desc, then count desc. A large box present in most
+    samples is a constant parked neighbour, not a moment, and is suppressed.
     """
     dets = ((metrics or {}).get("detections") or {})
-    out: list[tuple[int, float, str]] = []
+    out: list[tuple[float, int, str, bool]] = []
     for cam, series in dets.items():
-        person_rows = [r for r in (series or [])
-                       if isinstance(r, (list, tuple)) and len(r) >= 2 and float(r[1]) > 0]
-        if not person_rows:
+        rows = [r for r in (series or [])
+                if isinstance(r, (list, tuple)) and len(r) >= 2]
+        if not rows:
             continue
-        streak = best = 0
-        for r in series or []:
-            if isinstance(r, (list, tuple)) and len(r) >= 2 and float(r[1]) > 0:
-                streak += 1
-                best = max(best, streak)
-            else:
-                streak = 0
-        max_area = max(float(r[1]) for r in person_rows)
         label = CAMERA_LABELS.get(cam, cam)
-        out.append((
-            len(person_rows), max_area,
-            f"Person in {label} camera in {len(person_rows)} sampled frame(s) "
-            f"(largest box ~{max_area * 100:.0f}% of frame; longest run {best} frames).",
-        ))
-    out.sort(reverse=True)
-    return [msg for _, _, msg in out]
+        person_rows = [r for r in rows if float(r[1]) > 0]
+        if person_rows:
+            streak = best = 0
+            for r in rows:
+                if float(r[1]) > 0:
+                    streak += 1
+                    best = max(best, streak)
+                else:
+                    streak = 0
+            max_area = max(float(r[1]) for r in person_rows)
+            out.append((
+                max_area, len(person_rows),
+                f"Person in {label} camera in {len(person_rows)} sampled frame(s) "
+                f"(largest box ~{max_area * 100:.0f}% of frame; longest run {best} frames).",
+                max_area >= 0.08 or best >= 25,
+            ))
+        any_rows = [r for r in rows if len(r) >= 3]
+        if any_rows:
+            arow = max(any_rows, key=lambda r: float(r[2]))
+            any_max = float(arow[2])
+            large = [r for r in any_rows if float(r[2]) >= 0.30]
+            if any_max >= 0.30 and len(large) * 2 <= len(any_rows):
+                # Passing vehicles are routine context, not a moment: listed
+                # (minor) with a timestamp, never leading the reasons.
+                out.append((
+                    any_max, len(large),
+                    f"Close vehicle/object pass in {label} camera "
+                    f"(largest box ~{any_max * 100:.0f}% at {float(arow[0]):.0f}s).",
+                    False,
+                ))
+    out.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    return out
+
+
+def _camera_person_reasons(metrics: Any) -> list[str]:
+    """Derived per-camera person/object reasons (see _derived_reason_entries)."""
+    return [text for _area, _n, text, _sig in _derived_reason_entries(metrics)]
 
 
 def _display_reasons(e: dict[str, Any]) -> list[str]:
-    """Stored reasons, with derived per-camera person reasons first and the
-    legacy global detector lines dropped when derived ones are available."""
-    derived = _camera_person_reasons(e.get("metrics"))
+    """Stored reasons with derived per-camera lines placed by significance.
+
+    Significant derived lines (close person or transient large object) lead,
+    matching what scored the event and what the top moment shows. Minor
+    derived lines (distant tiny persons) follow the stored motion reasons
+    instead of burying them. Legacy global detector lines are dropped
+    whenever derived replacements exist.
+    """
+    entries = _derived_reason_entries(e.get("metrics"))
     stored = list(e.get("reasons") or [])
-    if derived:
-        stored = [r for r in stored
-                  if not (r.startswith("Person detected in")
-                          or r.startswith("Person present across")
-                          or r.startswith("Something large/close"))]
-        return derived + stored
-    return stored
+    if not entries:
+        return stored
+    stored = [r for r in stored
+              if not (r.startswith("Person detected in")
+                      or r.startswith("Person present across")
+                      or r.startswith("Something large/close"))]
+    significant = [t for _a, _n, t, sig in entries if sig]
+    minor = [t for _a, _n, t, sig in entries if not sig]
+    return significant + stored + minor
 
 
 def _best_tile_index(gray_tiles: list) -> int:
@@ -789,8 +1001,37 @@ def _is_violent(e: dict[str, Any]) -> bool:
 def _is_sustained(e: dict[str, Any]) -> bool:
     """Close person lingering: longest run >=25 sampled frames with a
     large close box (>=25% of frame). A distant person merely present for
-    a long stretch in a busy lot is routine, not sustained presence."""
-    det = (e.get("metrics") or {}).get("detector") or {}
+    a long stretch in a busy lot is routine, not sustained presence.
+
+    The streak and the close box must come from the *same camera's person
+    series* when series data exists: the global aggregate can combine a
+    distant person's long streak in one camera with a merely nearby
+    vehicle's large box in another (event #58: 25-frame 1% person in the
+    left pillar + 89% car elsewhere) into a false "sustained presence".
+    Older analyses without series fall back to the global aggregate.
+    """
+    metrics = e.get("metrics") or {}
+    series_list = [rows for rows in (metrics.get("detections") or {}).values() if rows]
+    if series_list:
+        for rows in series_list:
+            streak = best = 0
+            person_max = 0.0
+            for r in rows:
+                if isinstance(r, (list, tuple)) and len(r) >= 2 and float(r[1]) > 0:
+                    streak += 1
+                    best = max(best, streak)
+                    person_max = max(person_max, float(r[1]))
+                else:
+                    streak = 0
+            if best >= 25 and person_max >= 0.25:
+                return True
+        return False
+    det_by_cam = metrics.get("detector_by_camera") or {}
+    if det_by_cam:
+        return any(int((f or {}).get("longest_streak_samples") or 0) >= 25
+                   and float((f or {}).get("max_area_fraction") or 0) >= 0.25
+                   for f in det_by_cam.values())
+    det = metrics.get("detector") or {}
     return (int(det.get("longest_streak_samples") or 0) >= 25
             and float(det.get("max_area_fraction") or 0) >= 0.25)
 
@@ -803,14 +1044,137 @@ def _is_erratic(e: dict[str, Any]) -> bool:
 
 
 def _eligible_similar(anchor: dict[str, Any], events: list[dict[str, Any]],
-                      library: Path) -> list[tuple[float, dict[str, Any]]]:
+                      library: Path, allow_long: bool = False) -> list[tuple[float, dict[str, Any]]]:
     """Same-spot (distance < 0.06) unlabelled, non-erratic events that may be
-    bulk-labelled boring from the anchor's whole-event judgement."""
+    bulk-labelled boring from the anchor's whole-event judgement.
+
+    Family guard: a Family-tagged anchor (arrival/departure of the household
+    at *this* car) never bulk-labels its spot neighbours — same spot does
+    not mean same people, and a shop-lot stranger pile must not inherit a
+    home-arrival judgement (or vice versa). Family-tagged candidates are
+    likewise never bulk targets; they are labelled individually.
+    """
+    if "family" in (anchor.get("tags") or []):
+        return []
+    sims = [(d, e) for d, e in _similar_events(events, anchor, library) if d < 0.06]
+    # Long-duration guard: if the anchor's own visit (its direct-neighbour
+    # session) spans most of a day, no bulk labelling from this anchor.
+    # Individual marking remains available; the queue panel's explicit
+    # "anyway" override is the only bulk path for long visits.
+    _near = [anchor] + [e for _d, e in sims]
+    for _sess in _spot_sessions(_near):
+        if any(e["id"] == anchor["id"] for e in _sess) and _session_is_long(_sess) \
+                and not allow_long:
+            return []
     return [
-        (d, e) for d, e in _similar_events(events, anchor, library) if d < 0.06
-        and not e.get("latest_feedback")
+        (d, e) for d, e in sims
+        if not e.get("latest_feedback")
+        and "family" not in (e.get("tags") or [])
         and not _is_erratic(e)
     ]
+
+
+def _spot_clusters(events: list[dict[str, Any]],
+                   library: Path) -> list[list[dict[str, Any]]]:
+    """Connected components of events at the same spot (fingerprint d<0.06).
+
+    A parking session (the daily-market pattern) generates one cluster:
+    dozens of triggers minutes apart against the same background. Clusters
+    are sorted by each cluster's earliest event name.
+    """
+    parent = {e["id"]: e["id"] for e in events}
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for e in events:
+        for d, other in _similar_events(events, e, library):
+            if d >= 0.06:
+                break
+            ra, rb = find(e["id"]), find(other["id"])
+            if ra != rb:
+                parent[ra] = rb
+    groups: dict[int, list[dict[str, Any]]] = {}
+    for e in events:
+        groups.setdefault(find(e["id"]), []).append(e)
+    clusters = [sorted(m, key=lambda e: e["name"]) for m in groups.values()]
+    clusters.sort(key=lambda m: m[0]["name"] if m else "")
+    return clusters
+
+
+SPOT_SESSION_GAP_MINUTES = 45
+
+
+def _spot_sessions(cluster: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Split a same-spot cluster into parking sessions (visits).
+
+    Consecutive events at most ``SPOT_SESSION_GAP_MINUTES`` apart (by event
+    start time) belong to one visit; a longer silence means the car left
+    and came back. Within a session the first event is the arrival boundary
+    and the last is the departure boundary — the events in between are the
+    parked-interval triggers a market-day review should mostly bulk-skip,
+    apart from its few most interesting.
+    """
+    ordered = sorted(cluster, key=lambda e: e.get("name") or "")
+    sessions: list[list[dict[str, Any]]] = []
+    prev_dt = None
+    for e in ordered:
+        dt = _parse_event_dt(e.get("name") or "")
+        if (not sessions or prev_dt is None or dt is None
+                or (dt - prev_dt).total_seconds() > SPOT_SESSION_GAP_MINUTES * 60):
+            sessions.append([e])
+        else:
+            sessions[-1].append(e)
+        prev_dt = dt
+    return sessions
+
+
+SPOT_LONG_SESSION_MINUTES = 8 * 60
+
+
+def _session_is_long(session: list[dict[str, Any]]) -> bool:
+    """True if a visit spans most of a day (>=8h first-to-last event).
+
+    Long-duration spot occupancy (car left most of the day or for days) is
+    where same-spot bulk labelling stops being safe by default: hours of
+    unattended footage must not inherit one anchor's boring judgement.
+    Individual marking stays available; bulk needs the explicit override.
+    """
+    if len(session) < 2:
+        return False
+    first = _parse_event_dt(session[0].get("name") or "")
+    last = _parse_event_dt(session[-1].get("name") or "")
+    if first is None or last is None:
+        return False
+    return (last - first).total_seconds() >= SPOT_LONG_SESSION_MINUTES * 60
+
+
+def _cluster_eligible(cluster: list[dict[str, Any]], events: list[dict[str, Any]],
+                      library: Path, allow_long: bool = False) -> dict[int, tuple[float, dict[str, Any], dict[str, Any]]]:
+    """Unlabelled non-erratic cluster members eligible for boring bulk-labelling.
+
+    Union over every whole-event *boring* anchor in the cluster (direct
+    d<0.06 neighbours of an anchor only — never transitive chaining from a
+    single judgement); already-labelled, erratic, and Family-tagged events
+    are excluded, and Family anchors never contribute (see _eligible_similar).
+    Returns {event_id: (distance, event, anchor)}.
+    """
+    out: dict[int, tuple[float, dict[str, Any], dict[str, Any]]] = {}
+    for anchor in cluster:
+        if not (anchor.get("latest_feedback") == "boring"
+                and anchor.get("has_whole_event_feedback")):
+            continue
+        if "family" in (anchor.get("tags") or []):
+            continue
+        for d, cand in _eligible_similar(anchor, events, library,
+                                         allow_long=allow_long):
+            cur = out.get(cand["id"])
+            if cur is None or d < cur[0]:
+                out[cand["id"]] = (d, cand, anchor)
+    return out
 
 
 def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str, Any]]:
@@ -968,7 +1332,7 @@ class Library:
             "feedback": feedback,
             "latest_feedback": _agg_verdict,
             "latest_concern": _agg_concern,
-            "tags": [t for t in ("possible_ding", "door_no_risk", "definite_ding")
+            "tags": [t for t in ("possible_ding", "door_no_risk", "definite_ding", "family")
                      if any(fb.get("tag") == t for fb in feedback)],
             "has_whole_event_feedback": any(not fb.get("camera") for fb in feedback),
             "removed_at": row["removed_at"] if "removed_at" in row.keys() else None,
@@ -1068,6 +1432,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 
     @app.get("/", response_class=HTMLResponse)
     def index(tier: str = Query(default=""), q: str = Query(default=""),
+              date: str = Query(default=""), sort: str = Query(default=""),
               erratic: str = Query(default=""), violent: str = Query(default=""),
               sustained: str = Query(default="")):
         events = lib.load_all()
@@ -1078,14 +1443,20 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         if tier:
             filtered = [e for e in filtered if e["tier"] == tier]
         if q:
-            needle = q.lower()
-            filtered = [e for e in filtered if needle in e["name"].lower()]
+            filtered = [e for e in filtered if _event_matches_search(e, q)]
+        if date:
+            filtered = [e for e in filtered if (e["name"] or "")[:10] == date]
         if erratic == "1":
             filtered = [e for e in filtered if _is_erratic(e)]
         if violent == "1":
             filtered = [e for e in filtered if _is_violent(e)]
         if sustained == "1":
             filtered = [e for e in filtered if _is_sustained(e)]
+        if sort in ("newest", "oldest"):
+            def _dt_key(e: dict[str, Any]) -> tuple[float, int]:
+                dt = _parse_event_dt(e["name"])
+                return ((dt.timestamp() if dt else 0.0), e["id"])
+            filtered = sorted(filtered, key=_dt_key, reverse=(sort == "newest"))
 
         opts = "".join(
             f'<option value="{html.escape(t)}"{" selected" if tier == t else ""}>'
@@ -1119,6 +1490,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 fb += '<span class="badge defding">Door ding!</span>'
             if "possible_ding" in (e.get("tags") or []):
                 fb += '<span class="badge possding">Possible ding?</span>'
+            if "family" in (e.get("tags") or []):
+                fb += '<span class="badge family">Family</span>'
             if "door_no_risk" in (e.get("tags") or []):
                 fb += '<span class="badge norisk">Door: no risk</span>'
             thumb_cam = _thumb_cam(e)
@@ -1132,6 +1505,9 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             else:
                 thumb = f'<span class="thumbfallback" aria-hidden="true">{score:.0f}</span>'
             bar_w = max(0, min(100, score))
+            _display_time = _event_display_time(e["name"])
+            _time_html = (f'<p class="eventtime">{html.escape(_display_time)}</p>'
+                          if _display_time else "")
             cards.append(f"""
 <article class="card">
   <a class="thumb" href="/events/{e['id']}" tabindex="-1" aria-hidden="true"{zoom_attr}>{thumb}</a>
@@ -1142,6 +1518,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       </div>
       <div class="score">{score:.0f}<small> /100</small></div>
     </div>
+    {_time_html}
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
          aria-valuenow="{bar_w:.0f}"><div style="width:{bar_w:.0f}%"></div></div>
     <ul class="reasons">{reasons}</ul>
@@ -1152,43 +1529,348 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         bulk_html = ""
         if eligible:
             bulk_html = (
-                '<form method="post" action="/remove-eligible" '
+                '<form class="bulkrow" method="post" action="/remove-eligible" '
                 f"onsubmit=\"return confirm('Remove {len(eligible)} labelled routine events to trash? "
                 "Very-interesting, medium/high-concern, guidance-exemplar and unlabelled events are kept.')\">"
-                f'<button type="submit" class="dangerbtn">Remove {len(eligible)} labelled routine events</button></form>'
+                f'<button type="submit" class="dangerbtn">Remove {len(eligible)} Labelled Routine Events</button></form>'
             )
         reanalysed_stat_html = (
             f'<span class="stat"><b>{sum(1 for e in events if _is_reanalysed(e))}</b> re-analysed</span>'
             if not _migration_complete(events) else ""
         )
+        _next_unreviewed = next(
+            (e for e in filtered if not e.get("latest_feedback")), None)
+        _next_unreviewed_html = ""
+        if _next_unreviewed is not None:
+            _next_unreviewed_html = (
+                f'<p><a class="nextbtn" href="/events/{_next_unreviewed["id"]}">'
+                f'Next Unreviewed: #{_next_unreviewed["id"]} '
+                f'({html.escape(_next_unreviewed["name"])}, '
+                f'score {_next_unreviewed.get("score") or 0:.0f}) →</a></p>')
+        # Same-spot routine panel: one row per spot cluster (market-day
+        # pattern — a whole parking session against one background) that
+        # still has unlabelled non-erratic neighbours of a boring anchor.
+        # One click labels the routine baseline; interesting-labelled and
+        # erratic events are named as exceptions and never touched.
+        _spot_rows = []
+        _spot_total = 0
+        for _cluster in _spot_clusters(events, lib.library):
+            if len(_cluster) < 2:
+                continue
+            _cluster_elig = _cluster_eligible(_cluster, events, lib.library,
+                                              allow_long=True)
+            if not _cluster_elig:
+                continue
+            _anchors = [e for e in _cluster
+                        if e.get("latest_feedback") == "boring"
+                        and e.get("has_whole_event_feedback")
+                        and "family" not in (e.get("tags") or [])]
+            if not _anchors:
+                continue
+            for _session in _spot_sessions(_cluster):
+                _sess_ids = {e["id"] for e in _session}
+                _elig = {cid: v for cid, v in _cluster_elig.items()
+                         if cid in _sess_ids}
+                if not _elig:
+                    continue
+                _spot_total += len(_elig)
+                _family = [e for e in _session if "family" in (e.get("tags") or [])]
+                _other = [e for e in _session
+                          if e.get("latest_feedback") not in (None, "boring")]
+                _erratic = [e for e in _session
+                            if not e.get("latest_feedback") and _is_erratic(e)]
+                _first, _last = _session[0], _session[-1]
+                _range = (html.escape(_first["name"][:16])
+                          + (f" .. {html.escape(_last['name'][:16])}"
+                             if _last["id"] != _first["id"] else ""))
+                _other_txt = (f" · already labelled otherwise: "
+                              + ", ".join(f"#{e['id']} {html.escape(e['latest_feedback'])}"
+                                          for e in _other)) if _other else ""
+                _err_txt = (f" · erratic exception(s) skipped: "
+                            + ", ".join(f"#{e['id']}" for e in _erratic)) if _erratic else ""
+                _family_txt = (f" · family-marked (never bulk anchors/targets): "
+                               + ", ".join(f"#{e['id']}" for e in _family)) if _family else ""
+                # Visit guideline: review arrival (first) + departure (last),
+                # plus at most the top-3 unlabelled events in between.
+                _top_between = sorted(
+                    (e for e in _session[1:-1] if not e.get("latest_feedback")),
+                    key=lambda e: -(e.get("score") or 0))[:3]
+                _review_parts = [f'arrival <a href="/events/{_first["id"]}">#{_first["id"]}</a>']
+                if _top_between:
+                    _review_parts.append("top between " + ", ".join(
+                        f'<a href="/events/{e["id"]}">#{e["id"]}</a> ({e.get("score") or 0:.0f})'
+                        for e in _top_between))
+                if _last["id"] != _first["id"]:
+                    _review_parts.append(
+                        f'departure <a href="/events/{_last["id"]}">#{_last["id"]}</a>')
+                _review_txt = " · review: " + " · ".join(_review_parts)
+                _long = _session_is_long(_session)
+                _dur_h = 0.0
+                _dt0, _dt1 = _parse_event_dt(_first["name"]), _parse_event_dt(_last["name"])
+                if _dt0 is not None and _dt1 is not None:
+                    _dur_h = (_dt1 - _dt0).total_seconds() / 3600.0
+                _long_txt = (f" · LONG visit ({_dur_h:.0f}h) — bulk off by default; "
+                             f"review arrival/departure/top-between first") if _long else ""
+                _confirm = (f"Long visit ({_dur_h:.0f}h): label {len(_elig)} unlabelled "
+                            f"non-erratic events boring/none anyway? Review arrival, "
+                            f"departure and the top events between first."
+                            if _long else
+                            f"Label {len(_elig)} unlabelled non-erratic events at this spot "
+                            f"boring/none? Labelled and erratic events are skipped.")
+                _force_html = '<input type="hidden" name="force" value="1">' if _long else ""
+                _btn_txt = f"Label {len(_elig)} boring anyway" if _long else f"Label {len(_elig)} boring"
+                _spot_rows.append(f"""
+    <div class="cardhead">
+      <span><strong>{len(_session)} events this visit</strong> <span class="sub">{_range} · {len(_anchors)} boring anchor(s) at this spot{_other_txt}{_err_txt}{_family_txt}{_long_txt}{_review_txt}</span></span>
+      <form method="post" action="/label-spot-cluster"
+        onsubmit="return confirm('{_confirm}')">
+        <input type="hidden" name="anchor_id" value="{_anchors[0]['id']}">{_force_html}
+        <button type="submit">{_btn_txt}</button></form>
+    </div>""")
+        spot_panel_html = ""
+        if _spot_rows:
+            spot_panel_html = f"""<details class="panel spotpanel">
+  <summary><strong>Same-Spot Routine</strong> <span class="sub">— {len(_spot_rows)} visit(s) · {_spot_total} routine events ready to label boring · interesting, erratic and family-marked events are named inside and skipped</span></summary>
+  <p class="hint">Parking-session visits (front-camera background d &lt; 0.06, gaps over
+  45 minutes start a new visit) with a boring baseline already labelled. Guideline per
+  visit: review the <b>arrival</b> (first event) and <b>departure</b> (last), plus at most
+  the top few unlabelled events in between — one click labels the rest of the routine
+  baseline, exactly like a market day.</p>
+  {''.join(_spot_rows)}
+</details>
+"""
         body = f"""
 <header class="head">
-  <p class="eyebrow">TeSentinel · Local review</p>
-  <h1>Tesla Sentry review queue</h1>
-  {bulk_html}
+  <div class="brandrow">
+    <img class="brandlogo" src="/favicon.svg" alt="" width="44" height="44">
+    <div>
+      <p class="eyebrow">TeSentinel · Local Review</p>
+      <h1>Tesla Sentry Review Queue</h1>
+    </div>
+  </div>
+  {_next_unreviewed_html}
   <div class="stats">
     <span class="stat">{len(events)} events</span>
     <a class="stat" href="/?tier=review">Review <b>{counts.get('review', 0)}</b></a>
-    <a class="stat" href="/?tier=brief_look">Brief look <b>{counts.get('brief_look', 0)}</b></a>
-    <a class="stat" href="/?tier=likely_boring">Likely boring <b>{counts.get('likely_boring', 0)}</b></a>
-    <a class="stat" href="/?tier=unanalysed">Not analysed <b>{counts.get('unanalysed', 0)}</b></a>
+    <a class="stat" href="/?tier=brief_look">Brief Look <b>{counts.get('brief_look', 0)}</b></a>
+    <a class="stat" href="/?tier=likely_boring">Likely Boring <b>{counts.get('likely_boring', 0)}</b></a>
+    <a class="stat" href="/?tier=unanalysed">Not Analysed <b>{counts.get('unanalysed', 0)}</b></a>
     {reanalysed_stat_html}
-    <a class="stat" href="/?erratic=1">Erratic only <b>{sum(1 for e in events if _is_erratic(e))}</b></a>
-    <a class="stat" href="/?violent=1">Violent only <b>{sum(1 for e in events if _is_violent(e))}</b></a>
-    <a class="stat" href="/?sustained=1">Sustained only <b>{sum(1 for e in events if _is_sustained(e))}</b></a>
+    <a class="stat" href="/?erratic=1">Erratic Only <b>{sum(1 for e in events if _is_erratic(e))}</b></a>
+    <a class="stat" href="/?violent=1">Violent Only <b>{sum(1 for e in events if _is_violent(e))}</b></a>
+    <a class="stat" href="/?sustained=1">Sustained Only <b>{sum(1 for e in events if _is_sustained(e))}</b></a>
+    <a class="stat" href="/faces">Face Enrollment <b>{sum(c for p, c in faces.selection_counts(lib.library).items() if p not in ('other', 'not_us', 'unsure'))}</b></a>
   </div>
   <p class="sub">Ranking suggestion only — original footage is never deleted by this tool.
-  Work the REVIEW tier first; label events interesting / boring / unsure as you go.</p>
+  Work the REVIEW tier first; label events interesting / boring / unsure as you go.
+  Search by date/time however you remember it (“Dec 6”, “12:42 PM”, “2026-12-06”).</p>
+  {bulk_html}
 </header>
 <form class="toolbar" method="get" action="/">
   <label>Tier <select name="tier">{opts}</select></label>
-  <label>Search <input name="q" value="{html.escape(q)}" placeholder="event name…"></label>
-  <button type="submit">Filter events</button>
+  <label>Search <input name="q" value="{html.escape(q)}" placeholder="date, time or event name…"></label>
+  <label>Date <input type="date" name="date" value="{html.escape(date)}"></label>
+  <label>Sort <select name="sort">
+    <option value=""{" selected" if sort not in ('newest', 'oldest') else ""}>Score</option>
+    <option value="newest"{" selected" if sort == 'newest' else ""}>Newest first</option>
+    <option value="oldest"{" selected" if sort == 'oldest' else ""}>Oldest first</option>
+  </select></label>
+  <button type="submit">Filter Events</button>
   <a href="/">Reset</a>
 </form>
-{''.join(cards) if cards else '<p>No events match. Run the pipeline first (tesentinel pipeline …).</p>'}
+{spot_panel_html}{''.join(cards) if cards else '<p>No events match. Run the pipeline first (tesentinel pipeline …).</p>'}
 """
-        return _page("Tesla Sentry review queue", body)
+        return _page("Tesla Sentry Review Queue", body)
+
+    @app.get("/faces", response_class=HTMLResponse)
+    def face_enrollment():
+        images = faces.list_enrollment_images(lib.library)
+        selections = faces.load_selections(lib.library)
+        counts = faces.selection_counts(lib.library)
+        photo_cards: list[str] = []
+        crop_cards: list[str] = []
+        for idx, img in enumerate(images):
+            sel = selections.get(img["key"]) or {}
+            person = sel.get("person", "")
+            if person == "unsure":  # merged into "Not like us"
+                person = "not_us"
+            if person and faces.is_expired(sel):
+                person = ""  # expired negative-validation tag: treat as untagged
+            tag_badge = (
+                f'<span class="badge facebadge fb-interesting">{html.escape(faces.person_label(sel))}</span>'
+                if person else '<span class="badge facebadge fb-unsure">Untagged</span>')
+            buttons = "".join(
+                f'<button type="submit" name="person" value="{p}"'
+                f'{" aria-pressed=\"true\"" if person == p else ""}>'
+                f'{html.escape(faces.PERSON_LABELS[p])}</button>'
+                for p in ("you", "wife", "daughter", "son", "not_us"))
+            clear = ('<button type="submit" name="person" value="">Clear</button>'
+                     if person else "")
+            # Birth month/year + adult consent are family-only controls: one
+            # save form per card, shown only once the card is tagged as family
+            # (preset or named). Strangers just get "Not like us" — no birth
+            # data is ever asked for them. Prefilled from the stored
+            # adult_from month (birth month = adult_from minus 18 years).
+            _af = sel.get("adult_from") if isinstance(sel, dict) else None
+            _birth_value = (f"{int(_af[:4]) - 18:04d}-{_af[5:7]}"
+                            if isinstance(_af, str) and len(_af) == 7
+                            and _af[:4].isdigit() else "")
+            _override_checked = (" checked" if isinstance(sel, dict)
+                                 and sel.get("consent_override_at") else "")
+            _is_family = bool(person and person not in faces.TEST_ONLY_PERSONS)
+            _saved_checked = ("1" if isinstance(sel, dict)
+                              and sel.get("consent_override_at") else "0")
+            _birth_form = f"""
+  <form method="post" action="/faces/tag" class="birthmonth-form" data-saved-month="{_birth_value}" data-saved-checked="{_saved_checked}"{'' if _is_family else ' style="display:none"'}>
+    <input type="hidden" name="key" value="{html.escape(img['key'])}">
+    <input type="hidden" name="birth_action" value="birth_month">
+    <label>Birth month/year (family only, optional; exact day never stored; autosaves on change)
+    <input type="month" name="birth_year_month" value="{_birth_value}" style="max-width:100%"></label>
+    <label><input type="checkbox" name="adult_consent" value="1"{_override_checked}>
+    18+ consent override (adult person consents to stay enrolled)</label>
+    <span class="birthsaved" role="status"></span>
+  </form>"""
+            card = f"""
+<figure class="facecard" id="face-{idx}" data-person="{html.escape(person)}">
+  <img src="/faces/image/{quote(img['key'], safe='/')}" alt="{html.escape(img['name'])}" loading="lazy">
+  <figcaption class="fname">{html.escape(img['key'])}<br>{tag_badge}</figcaption>
+  <form method="post" action="/faces/tag">
+    <input type="hidden" name="key" value="{html.escape(img['key'])}">
+    {buttons}{clear}
+  </form>{_birth_form}
+  <form method="post" action="/faces/tag">
+    <input type="hidden" name="key" value="{html.escape(img['key'])}">
+    <input name="person_name" placeholder="Named person, e.g. each child" size="18">
+    <button type="submit" name="person" value="named">Tag named</button>
+  </form>
+</figure>"""
+            (photo_cards if img["source"] == "photo" else crop_cards).append(card)
+        photos_dir = faces.enrollment_dir(lib.library) / "photos"
+        _named_labels = {
+            sel.get("person"): sel.get("label")
+            for sel in selections.values()
+            if isinstance(sel, dict) and sel.get("person") and sel.get("label")
+        }
+        _count_parts = []
+        for p in ("you", "wife", "daughter", "son", "not_us"):
+            _count_parts.append(
+                f"<b>{html.escape(faces.PERSON_LABELS[p])} ×{counts.get(p, 0)}</b>")
+        for p in sorted(k for k in counts if k not in faces.PERSONS):
+            _count_parts.append(
+                f"<b>{html.escape(str(_named_labels.get(p) or p))} ×{counts[p]}</b>")
+        counts_line = ", ".join(_count_parts)
+        sections = ""
+        if photo_cards:
+            sections += f'<h2>Enrollment photos</h2><div class="facegrid">{"".join(photo_cards)}</div>'
+        if crop_cards:
+            sections += f'<h2>Footage crops</h2><div class="facegrid">{"".join(crop_cards)}</div>'
+        grid = sections or ('<p>No enrollment images yet. Run a face spike survey, or drop '
+                            'photos into the folder above and refresh.</p>')
+        body = f"""
+<p class="back"><a href="/">← Queue</a></p>
+<header class="head">
+  <p class="eyebrow">Local only · never shared</p>
+  <h1>Tag enrollment faces</h1>
+  <p class="sub">Tag only the faces you care about — untagged faces are ignored, so you
+  never need to tag everyone. Tag enrollment photos <b>You</b>, <b>Wife</b>, <b>Daughter</b>,
+  <b>Son</b>, or use <b>Tag named</b> with each family member's own name (every child gets
+  their own template). A few obvious strangers as <b>Not like us</b> help validate that family
+  templates don't false-match; if you can't tell who someone is, just leave the face
+  untagged (ignored). Enrollment tags (You/Wife/named) are only for people who have
+  consented (confirmed for this library). <b>Not like us</b> is different: a temporary
+  negative-validation tag — no template is ever built from it, the tag expires after
+  30 days, and a validation run folds its score into aggregate-only statistics, then
+  discards the footage crop and the tag. Birth month/year and consent are <b>family-only</b>:
+  once a card is tagged as family, its birth month/year box appears (changes
+  autosave on their own — no save button) — give only
+  the birth month/year (the exact day is never stored), and from the month they turn 18 the
+  enrollment drops automatically unless the <b>18+ consent override</b> box is ticked to record
+  that person's own adult consent to stay enrolled. Strangers just get <b>Not like us</b>; no
+  birth data is ever asked for them. Tags are stored only in
+  <code>{html.escape(str(faces.selections_path(lib.library)))}</code> on this machine —
+  never committed or sent anywhere. Currently tagged:
+  <span id="facecounts">{counts_line}</span>
+  of {len(images)} image(s).</p>
+  <p class="sub">Good enrollment photos (e.g. visa photos) beat footage crops: drop them into
+  <code>{html.escape(str(photos_dir))}</code> and refresh — they appear here alongside the
+  spike-survey crops from your labelled events. One clear frontal shot per person is enough
+  to start; a second angle helps.</p>
+</header>
+{grid}
+<script>{_FACE_TAG_JS}</script>
+"""
+        return _page("Tag enrollment faces", body, wide=True)
+
+    @app.post("/faces/tag")
+    def face_tag(request: Request, key: str = Form(...), person: str = Form(""),
+                 person_name: str = Form(""), birth_year_month: str = Form(""),
+                 adult_consent: str = Form(""), birth_action: str = Form("")):
+        label = None
+        try:
+            if birth_action == "birth_month":
+                # Standalone save for an already-tagged family card: keeps the
+                # existing tag, updates only birth month / consent override.
+                saved_sel = faces.update_birth_month(
+                    lib.library, key,
+                    birth_year_month=birth_year_month or None,
+                    adult_consent=adult_consent in ("1", "on", "true", "yes"))
+                person = saved_sel.get("person", "")
+                if person == "unsure":
+                    person = "not_us"
+                if person and faces.is_expired(saved_sel):
+                    person = ""  # matured today without override: now untagged
+            else:
+                if person == "named":
+                    try:
+                        person, label = faces.named_person(person_name)
+                    except ValueError:
+                        raise HTTPException(status_code=400, detail="enter a name for Tag named")
+                elif person not in faces.PERSONS | {""}:
+                    raise HTTPException(status_code=400, detail="unknown person")
+                faces.save_selection(
+                    lib.library, key, person, label,
+                    birth_year_month=birth_year_month or None,
+                    adult_consent=adult_consent in ("1", "on", "true", "yes"))
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="image not found")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if "application/json" in request.headers.get("accept", ""):
+            # Display order matching the server-rendered counts line.
+            _raw_counts = faces.selection_counts(lib.library)
+            counts = {p: _raw_counts.get(p, 0)
+                      for p in ("you", "wife", "daughter", "son", "not_us")}
+            counts.update({k: _raw_counts[k] for k in sorted(_raw_counts)
+                           if k not in counts and k != "other"})
+            selections = faces.load_selections(lib.library)
+            labels = {
+                slug: next(
+                    (faces.person_label(s) for s in selections.values()
+                     if isinstance(s, dict) and s.get("person") == slug),
+                    faces.PERSON_LABELS.get(slug, slug))
+                for slug in counts
+            }
+            saved = selections.get(key) or {}
+            return JSONResponse({
+                "key": key,
+                "person": "not_us" if person == "unsure" else person,
+                "label": faces.person_label(saved) if person else "Untagged",
+                "counts": counts,
+                "labels": labels,
+            })
+        # No-JS fallback: back to the same card, not the top of the page.
+        for i, img in enumerate(faces.list_enrollment_images(lib.library)):
+            if img["key"] == key:
+                return RedirectResponse(f"/faces#face-{i}", status_code=303)
+        return RedirectResponse("/faces", status_code=303)
+
+    @app.get("/faces/image/{key:path}")
+    def face_image(key: str):
+        path = faces.resolve_enrollment_image(lib.library, key)
+        if path is None:
+            raise HTTPException(status_code=404, detail="image not found")
+        media_type = mimetypes.guess_type(str(path))[0] or "image/jpeg"
+        return FileResponse(path, media_type=media_type)
 
     @app.get("/events/{event_id}", response_class=HTMLResponse)
     def detail(event_id: int):
@@ -1212,11 +1894,45 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         ordered = lib.load_all()
         _migration_done = _migration_complete(ordered)
         idx = next((i for i, e in enumerate(ordered) if e["id"] == event_id), None)
+
+        def _tag_status(e: dict[str, Any]) -> str:
+            return "✓ Tagged" if e.get("latest_feedback") else "○ Not tagged"
+
+        _labelled_count = sum(1 for e in ordered if e.get("latest_feedback"))
+        _next_untagged = (next((e for e in ordered[idx + 1:]
+                                 if not e.get("latest_feedback")), None)
+                          if idx is not None else None)
+        _prev_untagged = (next((e for e in reversed(ordered[:idx])
+                                 if not e.get("latest_feedback")), None)
+                          if idx else None)
         prev_link = (f'<a href="/events/{ordered[idx-1]["id"]}">← #{ordered[idx-1]["id"]} '
-                     f'{html.escape(ordered[idx-1]["name"])}</a>') if idx and idx > 0 else ""
+                     f'{html.escape(ordered[idx-1]["name"])} · {_tag_status(ordered[idx-1])}</a>') \
+            if idx and idx > 0 else ""
         next_link = (f'<a href="/events/{ordered[idx+1]["id"]}">#{ordered[idx+1]["id"]} '
-                     f'{html.escape(ordered[idx+1]["name"])} →</a>') \
+                     f'{html.escape(ordered[idx+1]["name"])} · {_tag_status(ordered[idx+1])} →</a>') \
             if idx is not None and idx + 1 < len(ordered) else ""
+        prev_untagged_link = (
+            f'<a href="/events/{_prev_untagged["id"]}">← Prev untagged #{_prev_untagged["id"]}</a> '
+            f'<span class="sub">({_tag_status(_prev_untagged)})</span>'
+            if _prev_untagged else '<span class="sub">No untagged before this</span>')
+        next_untagged_link = (
+            f'<a href="/events/{_next_untagged["id"]}">Next untagged #{_next_untagged["id"]} →</a> '
+            f'<span class="sub">({_tag_status(_next_untagged)})</span>'
+            if _next_untagged else '<span class="sub">No untagged after this</span>')
+        if event.get("latest_feedback"):
+            _this_tag_html = (
+                f'<span class="badge fb-{html.escape(event["latest_feedback"])}">'
+                f'{html.escape(VERDICT_LABELS.get(event["latest_feedback"], event["latest_feedback"]))}</span>')
+            if event.get("latest_concern") and event["latest_concern"] != "unknown":
+                _this_tag_html += (
+                    f' <span class="badge concern-{html.escape(event["latest_concern"])}">'
+                    f'Concern: {html.escape(event["latest_concern"])}</span>')
+            for _tag in (event.get("tags") or []):
+                _this_tag_html += (
+                    f' <span class="badge {TAG_BADGE_CLASSES.get(_tag, "")}">'
+                    f'{html.escape(TAG_LABELS.get(_tag, _tag))}</span>')
+        else:
+            _this_tag_html = '<span class="badge fb-unsure">○ Not tagged yet</span>'
 
         cams = sorted({f["camera"] for f in event["files"]},
                       key=lambda c: (CAMERA_ORDER.get(c, 9), c))
@@ -1251,6 +1967,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         else:
             best_cam = None
         cam_data: dict[str, Any] = {}
+        _cam_base: dict[str, Any] = {}
         panels = []
         for cam in cams:
             cam_files = sorted(
@@ -1259,6 +1976,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             )
             starts = [_seg_start(f["filename"]) for f in cam_files]
             base = next((s for s in starts if s is not None), None)
+            _cam_base[cam] = base
             segments = []
             for i, f in enumerate(cam_files):
                 if base is not None and starts[i] is not None:
@@ -1368,7 +2086,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         focus_tabs = "".join(
             f'<button type="button" class="focustab{" active" if cam == best_cam else ""}'
             f'{" nomoments" if _has_series and not _windows_by_cam.get(cam) else ""}" '
-            f'data-focus-cam="{html.escape(cam)}" aria-selected="{"true" if cam == best_cam else "false"}">'
+            f'data-focus-cam="{html.escape(cam)}" title="{html.escape(CAMERA_HINTS.get(cam, ""), quote=True)}" aria-selected="{"true" if cam == best_cam else "false"}">'
             + (f'<img src="/events/{event_id}/best/{quote(cam)}" alt="" loading="lazy" '
                f'onerror="this.onerror=null;this.src=&quot;/events/{event_id}/contact/{quote(cam)}&quot;">'
                if cam in (event["contact_sheets"] or {})
@@ -1436,9 +2154,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             event.get("latest_feedback") == "boring"
             and event.get("has_whole_event_feedback")
         )
-        _eligible_list = (
-            _eligible_similar(event, ordered, lib.library) if _anchor_boring else []
-        )
+        _similar_candidates = _eligible_similar(event, ordered, lib.library)
+        _eligible_list = _similar_candidates if _anchor_boring else []
         similar_items = "".join(
             f'<li><a href="/events/{e["id"]}">#{e["id"]} {html.escape(e["name"])}</a> '
             f'<span class="sub">d={d:.3f} · score {e["score"] or 0:.0f} · {html.escape(e["tier"])}'
@@ -1472,15 +2189,147 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             if _evt_time else ""
         )
 
+        # Top-moment sign-off: the numerically strongest peak window across
+        # all cameras (score = frame-change / close-person area), plus the
+        # same-spot context — how many events share this spot, and the most
+        # significant (highest-scoring) of them. Judge that one moment,
+        # then sign off this event (and, via the bulk button, its eligible
+        # same-spot neighbours) without scrubbing the full timeline.
+        _top_candidates = [
+            (w, _cam, _windows_by_cam.get(_cam) or [])
+            for _cam, _ws in _windows_by_cam.items() for w in _ws
+        ]
+        _top_window, _top_cam = (None, None)
+        if _top_candidates:
+            _top_window, _top_cam, _ = max(
+                _top_candidates,
+                key=lambda t: (float(t[0].get("score") or 0),
+                               bool(t[0].get("erratic")),
+                               float(t[0].get("peak_pct") or 0),
+                               float(t[0].get("max_person_area") or 0)))
+        _spot_close = [
+            (d, e) for d, e in _similar_events(ordered, event, lib.library) if d < 0.06
+        ]
+        _top3_spot = sorted(_spot_close, key=lambda de: -(de[1].get("score") or 0))[:3]
+        _spot_line = ""
+        if _spot_close:
+            _top3_html = " · ".join(
+                f'<a href="/events/{_e["id"]}">#{_e["id"]}</a> '
+                f'score {_e.get("score") or 0:.0f} · {_tag_status(_e)}'
+                + (" (this event)" if _e["id"] == event_id else "")
+                for _d, _e in _top3_spot)
+            _spot_line = (
+                f'<p class="sub">Same spot: <strong>{len(_spot_close)} similar event(s)</strong> '
+                f'(d&lt;0.06). Top events here: {_top3_html}</p>')
+        _review_options = []
+        for _rank, (_d, _e) in enumerate(_top3_spot, start=1):
+            _review_options.append((_e["id"], f'#{_rank} #{_e["id"]}'))
+        if all(_oid != event_id for _oid, _lbl in _review_options):
+            _review_options.append((event_id, "This event"))
+        _review_html = (
+            '<span class="sub">Review:</span> ' + " ".join(
+                f'<a href="/events/{_oid}">[{html.escape(_lbl)}]</a>'
+                for _oid, _lbl in _review_options))
+        _bulk_html = ""
+        if _eligible_list:
+            _bulk_html = (
+                f'<form method="post" action="/events/{event_id}/label-similar" '
+                f'onsubmit="return confirm(\'Label {len(_eligible_list)} similar unlabelled '
+                f'events boring/none? Erratic-looking events are skipped.\')">'
+                f'<button type="submit" class="dangerbtn">Label {len(_eligible_list)} similar events boring</button></form>')
+        _similar_signoff_html = ""
+        if _similar_candidates:
+            _similar_signoff_html = (
+                f'<label><input type="checkbox" name="label_similar" value="1" checked> '
+                f'also label {len(_similar_candidates)} similar non-erratic event(s) boring</label>')
+        _next_html = (f'<a href="/events/{ordered[idx + 1]["id"]}">Next event →</a>'
+                      if idx is not None and idx + 1 < len(ordered) else "")
+        if _top_window is not None and _top_cam:
+            _tw = _top_window
+            _tbase = _cam_base.get(_top_cam)
+            _tlabel = (_fmt12(_tbase + timedelta(seconds=_tw["t0"]))
+                       if _tbase else f"{int(_tw['t0']) // 60}:{int(_tw['t0']) % 60:02d}")
+            _ttags = "".join(
+                f' <span class="badge {"violent" if _k == "violent" else "sustained"}">{_k.upper()}</span>'
+                for _k in ("violent", "sustained") if _tw.get(_k))
+            _top_moment_html = f"""
+<section class="panel topmoment">
+  <div class="cardhead"><strong>Top moment sign-off</strong>
+    <span class="sub">{html.escape(CAMERA_LABELS.get(_top_cam, _top_cam))} · {_tlabel} ·
+    score {float(_tw.get("score") or 0):.1f} · peak change {float(_tw.get("peak_pct") or 0):.0f}% ·
+    largest person {float(_tw.get("max_person_area") or 0):.0%}{_ttags}</span></div>
+  <video id="topMomentVideo" data-t0="{_tw["t0"]}" data-t1="{_tw["t1"]}" controls muted loop autoplay playsinline preload="metadata"
+         src="/events/{event_id}/merged/{quote(_top_cam)}"></video>
+  {_spot_line}
+  <div class="actions">
+    <span>{_review_html}</span>
+    <form method="post" action="/events/{event_id}/feedback">
+      <input type="hidden" name="verdict" value="boring">
+      <input type="hidden" name="concern" value="none">
+      <input type="hidden" name="note" value="top moment sign-off">
+      {_similar_signoff_html}
+      <button type="submit">✓ Sign off boring</button>
+    </form>
+    <form method="post" action="/events/{event_id}/feedback">
+      <input type="hidden" name="verdict" value="interesting">
+      <input type="hidden" name="concern" value="unknown">
+      <input type="hidden" name="tag" value="family">
+      <input type="hidden" name="note" value="family in frame (top moment sign-off)">
+      <button type="submit">✓ Family</button>
+    </form>
+    {_bulk_html}
+    {_next_html}
+    <a href="#camwrap">Full timeline ↓</a>
+  </div>
+  <script>(()=>{{const v=document.getElementById('topMomentVideo'); if(!v) return;
+    const t0=parseFloat(v.dataset.t0), t1=parseFloat(v.dataset.t1);
+    v.addEventListener('loadedmetadata',()=>{{v.currentTime=t0;}});
+    v.addEventListener('timeupdate',()=>{{ if(v.currentTime>=t1) v.currentTime=t0; }});}})();</script>
+</section>"""
+        else:
+            _top_moment_html = f"""
+<section class="panel topmoment">
+  <strong>Top moment sign-off</strong>
+  <p class="sub">No moment windows — static event. The strongest-frames view is the full timeline below.</p>
+  {_spot_line}
+  <div class="actions">
+    <span>{_review_html}</span>
+    <form method="post" action="/events/{event_id}/feedback">
+      <input type="hidden" name="verdict" value="boring">
+      <input type="hidden" name="concern" value="none">
+      <input type="hidden" name="note" value="top moment sign-off (static)">
+      {_similar_signoff_html}
+      <button type="submit">✓ Sign off boring</button>
+    </form>
+    <form method="post" action="/events/{event_id}/feedback">
+      <input type="hidden" name="verdict" value="interesting">
+      <input type="hidden" name="concern" value="unknown">
+      <input type="hidden" name="tag" value="family">
+      <input type="hidden" name="note" value="family in frame (top moment sign-off)">
+      <button type="submit">✓ Family</button>
+    </form>
+    {_bulk_html}
+    {_next_html}
+  </div>
+</section>"""
+
         body = f"""
 <p class="back"><a href="/">← Queue</a></p>
-<div class="nav"><span>{prev_link}</span><span>{next_link}</span></div>
+<div class="nav tagbar">
+  <span>{prev_link}</span>
+  <span class="tagprog">{_this_tag_html}<br>
+  Labelled <strong>{_labelled_count} of {len(ordered)}</strong> · event {(idx + 1) if idx is not None else '?'} of {len(ordered)} in queue order</span>
+  <span>{next_link}</span>
+</div>
+<div class="nav"><span>{prev_untagged_link}</span><span>{next_untagged_link}</span></div>
+{_top_moment_html}
 <header class="head">
   <p class="eyebrow">Sentry event</p>
   <div class="titlerow">{_badge(event["tier"])}
     {'<span class="badge reanalysed">Re-analysed</span>' if _is_reanalysed(event) and not _migration_done else ''}
     {'<span class="badge violent">Violent spike</span>' if _is_violent(event) else ''}
     {'<span class="badge sustained">Sustained presence</span>' if _is_sustained(event) else ''}
+    {'<span class="badge family">Family</span>' if "family" in (event.get("tags") or []) else ''}
     <h1>#{event['id']} {html.escape(event['name'])}</h1>
   </div>
   {_evt_time_html}
@@ -1531,7 +2380,14 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       when contact is actually visible. Rewatching can't
       resolve a possible ding — tag it, note the angle/time, and move on; no need to
       go check the car each time. Owner signs in footage: car drives away after entry,
-      powered frunk, handles presenting / mirrors unfolding on approach.</p>
+      powered frunk, handles presenting / mirrors unfolding on approach.
+      <b>Family</b> is identity, not interest: tag it only for your household's
+      <b>arrival/departure</b> at the car (approaching, loading, getting in/out, driving away —
+      noted from the footage), not merely for family being in frame at a spot. Family at the
+      car is almost always worth a look (doors, handles, loading),
+      so the top-moment <b>Family</b> button presets Interesting + Family in one
+      click — but pair freely here (e.g. Boring + Family for a routine arrival you still want
+      marked as yours), and still judge Concern as if a stranger.</p>
       <form class="feedbackform" method="post" action="/events/{event_id}/feedback">
         <label>Camera <select name="camera">
           <option value="" selected>Whole event</option>
@@ -1553,7 +2409,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
           <option value="" selected>None</option>
           <option value="possible_ding">Possible door ding — can't tell</option>
           <option value="door_no_risk">Door open — no risk</option>
-          <option value="definite_ding">Door ding — contact visible</option></select></label>
+          <option value="definite_ding">Door ding — contact visible</option>
+          <option value="family">Family — my family in frame</option></select></label>
         <label>Note <input name="note" size="40" placeholder="what caught your eye? e.g. cat, biker (low threat), possible door ding?, owner cleaning…"></label>
         <button type="submit">Save feedback</button>
       </form>
@@ -1577,7 +2434,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     @app.post("/events/{event_id}/feedback")
     def post_feedback(event_id: int, verdict: str = Form(...), note: str = Form(default=""),
                       concern: str = Form(default="unknown"), camera: str = Form(default=""),
-                      tag: str = Form(default="")):
+                      tag: str = Form(default=""), label_similar: str = Form("")):
         if verdict not in VERDICTS:
             raise HTTPException(status_code=400, detail=f"invalid verdict {verdict!r}")
         if concern not in CONCERNS:
@@ -1589,6 +2446,19 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         if not lib.add_feedback(event_id, verdict, note, concern=concern, camera=camera or None,
                                 tag=tag or None):
             raise HTTPException(status_code=404, detail="event not found")
+        # Top-moment sign-off carries its same-spot bulk in the same submit:
+        # signing this event boring/none can, in the same click, label its
+        # unlabelled non-erratic close neighbours boring (erratic and
+        # already-labelled events are never touched).
+        if label_similar == "1" and verdict == "boring" and concern == "none" \
+                and not camera and not tag:
+            updated = lib.load_one(event_id)
+            if updated is not None:
+                for _d, cand in _eligible_similar(updated, lib.load_all(), lib.library):
+                    lib.add_feedback(
+                        int(cand["id"]), "boring",
+                        f"same spot as #{event_id} (visual similarity {_d:.3f})",
+                        concern="none")
         return RedirectResponse(url=f"/events/{event_id}", status_code=303)
 
     @app.post("/events/{event_id}/remove")
@@ -1632,6 +2502,37 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                     concern="none",
                 )
         return RedirectResponse(url=f"/events/{event_id}", status_code=303)
+
+    @app.post("/label-spot-cluster")
+    def post_label_spot_cluster(anchor_id: int = Form(...), force: str = Form("")):
+        """Queue-level same-spot routine: label every unlabelled non-erratic
+        direct neighbour of any boring anchor in the anchor's spot cluster.
+        Labelled (incl. interesting), erratic, and family-marked events are
+        never touched. Long visits (>=8h) are skipped unless force=1 (the
+        panel's explicit "anyway" override after reviewing them)."""
+        events = lib.load_all()
+        anchor = next((e for e in events if e["id"] == anchor_id), None)
+        if anchor is not None and anchor.get("latest_feedback") == "boring" \
+                and anchor.get("has_whole_event_feedback"):
+            cluster = next(
+                (c for c in _spot_clusters(events, lib.library)
+                 if any(e["id"] == anchor_id for e in c)), [anchor])
+            eligible = _cluster_eligible(cluster, events, lib.library,
+                                         allow_long=(force == "1"))
+            if force != "1":
+                _long_ids = {
+                    e["id"] for _sess in _spot_sessions(cluster)
+                    if _session_is_long(_sess) for e in _sess}
+                eligible = {cid: v for cid, v in eligible.items()
+                            if cid not in _long_ids}
+            for cand_id in sorted(eligible):
+                d, _cand, anch = eligible[cand_id]
+                lib.add_feedback(
+                    int(cand_id), "boring",
+                    f"same spot as #{anch['id']} (visual similarity {d:.3f})",
+                    concern="none",
+                )
+        return RedirectResponse(url="/", status_code=303)
 
     @app.post("/remove-eligible")
     def post_remove_eligible():

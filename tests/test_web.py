@@ -63,11 +63,309 @@ class TestWebUi(unittest.TestCase):
         r = self.client.get("/healthz")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["events"], 1)
+        queue = self.client.get("/").text
+        self.assertIn("<h1>Tesla Sentry Review Queue</h1>", queue)
+        self.assertIn('class="brandlogo" src="/favicon.svg"', queue)
+        self.assertIn("<title>Tesla Sentry Review Queue</title>", queue)
+        # Next-unreviewed jump targets the top unlabelled event in queue order.
+        self.assertIn(f'href="/events/{self.event_id}">Next Unreviewed: #{self.event_id}',
+                      queue)
 
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
         self.assertIn("2026-01-01_10-00-00", r.text)
         self.assertIn("REVIEW", r.text)
+
+    def test_queue_human_time_search_date_and_sort(self):
+        from tesentinel.webapp import _event_matches_search
+
+        ev = {"name": "2026-01-01_10-00-00"}
+        self.assertTrue(_event_matches_search(ev, "Jan 1"))
+        self.assertTrue(_event_matches_search(ev, "10:00 AM"))
+        self.assertTrue(_event_matches_search(ev, "2026-01-01"))
+        self.assertTrue(_event_matches_search(ev, "thu jan 1 2026"))
+        self.assertFalse(_event_matches_search(ev, "Jan 2"))
+        self.assertFalse(_event_matches_search(ev, "11:00 AM"))
+
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        # Human-readable time on the card, not just the raw event name.
+        self.assertIn("Jan 1, 2026 · 10:00 AM", r.text)
+        self.assertIn('name="date"', r.text)
+        self.assertIn('name="sort"', r.text)
+        self.assertIn("Newest first", r.text)
+        # Human search + date filter both find the event; a wrong date hides it.
+        self.assertIn("2026-01-01_10-00-00", self.client.get("/?q=Jan%201").text)
+        self.assertIn("2026-01-01_10-00-00", self.client.get("/?q=10:00%20AM").text)
+        self.assertIn("2026-01-01_10-00-00", self.client.get("/?date=2026-01-01").text)
+        self.assertNotIn("2026-01-01_10-00-00", self.client.get("/?date=2026-01-02").text)
+        self.assertIn("2026-01-01_10-00-00", self.client.get("/?sort=newest").text)
+
+    def test_face_enrollment_tagging(self):
+        from tesentinel import faces
+
+        crops = self.library / "face_enrollment" / "spike_crops"
+        crops.mkdir(parents=True)
+        (crops / "crop_one.jpg").write_bytes(b"crop-bytes")
+        (crops / "montage_ev28.jpg").write_bytes(b"montage-bytes")  # skipped
+        photos = self.library / "face_enrollment" / "photos"
+        photos.mkdir(parents=True)
+        (photos / "visa_you.jpg").write_bytes(b"photo-bytes")
+
+        r = self.client.get("/faces")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("crop_one.jpg", r.text)
+        self.assertIn("visa_you.jpg", r.text)
+        self.assertNotIn("montage_ev28", r.text)
+        self.assertIn("Untagged", r.text)
+
+        # Image serving works for a listed key, 404s otherwise / on traversal.
+        self.assertEqual(self.client.get("/faces/image/photos/visa_you.jpg").content,
+                         b"photo-bytes")
+        self.assertEqual(self.client.get("/faces/image/photos/nope.jpg").status_code, 404)
+        self.assertIsNone(faces.resolve_enrollment_image(
+            self.library, "spike_crops/../../sentry_ai.db"))
+
+        r = self.client.post("/faces/tag", follow_redirects=False,
+                             data={"key": "spike_crops/crop_one.jpg", "person": "you"})
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(faces.selection_counts(self.library)["you"], 1)
+        self.assertTrue(faces.selections_path(self.library).is_file())
+        self.assertIn("You ×1", self.client.get("/faces").text)
+
+        self.client.post("/faces/tag",
+                         data={"key": "photos/visa_you.jpg", "person": "wife"})
+        self.assertEqual(faces.selection_counts(self.library)["wife"], 1)
+        # Family enrollment tags (daughter/son) are first-class persons too.
+        self.client.post("/faces/tag",
+                         data={"key": "photos/visa_you.jpg", "person": "daughter"})
+        self.assertEqual(faces.selection_counts(self.library)["daughter"], 1)
+        self.assertEqual(faces.selection_counts(self.library)["wife"], 0)
+
+        # Named tagging: each child gets their own person/template.
+        self.assertEqual(faces.named_person("Kid One"), ("kid_one", "Kid One"))
+        r = self.client.post("/faces/tag", data={
+            "key": "photos/visa_you.jpg", "person": "named",
+            "person_name": "Kid One"})
+        self.assertEqual(r.status_code, 200)
+        counts = faces.selection_counts(self.library)
+        self.assertEqual(counts["kid_one"], 1)
+        self.assertEqual(counts["daughter"], 0)
+        sel = faces.load_selections(self.library)["photos/visa_you.jpg"]
+        self.assertEqual(faces.person_label(sel), "Kid One")
+        self.assertIn("Kid One", self.client.get("/faces").text)
+        # Tag named without a name is rejected.
+        self.assertEqual(self.client.post("/faces/tag", data={
+            "key": "photos/visa_you.jpg", "person": "named",
+            "person_name": "  "}).status_code, 400)
+
+        # Unknown person is rejected; clearing a tag removes it.
+        self.assertEqual(self.client.post(
+            "/faces/tag", data={"key": "photos/visa_you.jpg", "person": "bogus"}
+        ).status_code, 400)
+        self.client.post("/faces/tag",
+                         data={"key": "photos/visa_you.jpg", "person": ""})
+        self.assertEqual(faces.selection_counts(self.library)["wife"], 0)
+        self.assertEqual(faces.selection_counts(self.library).get("kid_one", 0), 0)
+
+        # "Not like us" negative tagging (validation set) is distinct from "you".
+        # There is no separate "Not familiar" button anymore: legacy
+        # "unsure" posts alias to "not_us", and untagged faces are ignored.
+        faces_page = self.client.get("/faces").text
+        self.assertIn("Not like us", faces_page)
+        self.assertNotIn('value="unsure"', faces_page)
+        self.assertNotIn("Not familiar", faces_page)
+        # Photos lead the page, footage crops follow under their own heading.
+        self.assertLess(faces_page.index("Enrollment photos"),
+                        faces_page.index("Footage crops"))
+        self.assertLess(faces_page.index("visa_you.jpg"),
+                        faces_page.index("crop_one.jpg"))
+        # AJAX tagging must pass the submitter, or FormData drops the
+        # clicked button's person value and the tag would be cleared.
+        self.assertIn("new FormData(form, ev.submitter)", faces_page)
+        self.assertIn("data.set('person', ev.submitter.value)", faces_page)
+        self.assertIn("Tag enrollment faces", faces_page)
+        self.client.post("/faces/tag",
+                         data={"key": "spike_crops/crop_one.jpg", "person": "not_us"})
+        counts = faces.selection_counts(self.library)
+        self.assertEqual(counts["not_us"], 1)
+        self.assertEqual(counts["you"], 0)
+        r = self.client.post("/faces/tag", data={
+            "key": "photos/visa_you.jpg", "person": "unsure"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(faces.selection_counts(self.library)["not_us"], 2)
+
+        # AJAX tagging returns JSON in place (no full-page reload/focus jump).
+        r = self.client.post("/faces/tag", headers={"Accept": "application/json"},
+                             data={"key": "photos/visa_you.jpg", "person": "wife"})
+        self.assertEqual(r.status_code, 200)
+        payload = r.json()
+        self.assertEqual(payload["person"], "wife")
+        self.assertEqual(payload["label"], "Wife")
+        self.assertEqual(payload["counts"]["wife"], 1)
+        self.assertEqual(payload["counts"]["not_us"], 1)
+        # Optional child birth month: only the derived adult_from month is
+        # stored (never the exact birth day), plus the 18+ override control.
+        faces_page = self.client.get("/faces").text
+        self.assertIn('name="birth_year_month"', faces_page)
+        self.assertIn("18+ consent override", faces_page)
+        self.client.post("/faces/tag", data={
+            "key": "photos/visa_you.jpg", "person": "daughter",
+            "birth_year_month": "2018-06"})
+        sel = faces.load_selections(self.library)["photos/visa_you.jpg"]
+        self.assertEqual(sel["adult_from"], "2036-06")
+        self.assertNotIn("birth_date", sel)
+        self.assertEqual(faces.selection_counts(self.library)["daughter"], 1)
+        # Exactly one birth-month form per card (family-only, grouped in a
+        # fieldset with month + checkbox + status), and no Save button:
+        # changes autosave via requestSubmit on change.
+        faces_page = self.client.get("/faces").text
+        n_forms = faces_page.count('class="birthmonth-form"')
+        self.assertGreater(n_forms, 0)
+        self.assertNotIn("<fieldset style=", faces_page)  # no visual grouping box
+        self.assertNotIn(">Save birth month/year</button>", faces_page)
+        self.assertIn("requestSubmit", faces_page)
+        self.assertIn('class="birthsaved"', faces_page)
+        self.assertIn("data-saved-month", faces_page)
+        # Standalone save updates the birth month without changing the tag.
+        r = self.client.post("/faces/tag", follow_redirects=False, data={
+            "key": "photos/visa_you.jpg", "birth_action": "birth_month",
+            "birth_year_month": "2019-01"})
+        self.assertEqual(r.status_code, 303)
+        sel = faces.load_selections(self.library)["photos/visa_you.jpg"]
+        self.assertEqual(sel["person"], "daughter")
+        self.assertEqual(sel["adult_from"], "2037-01")
+        # ...and rejects the consent override while still a minor.
+        r = self.client.post("/faces/tag", data={
+            "key": "photos/visa_you.jpg", "birth_action": "birth_month",
+            "birth_year_month": "2019-01", "adult_consent": "1"})
+        self.assertEqual(r.status_code, 400)
+        # Queue links to the tagging page.
+        self.assertIn('href="/faces"', self.client.get("/").text)
+
+    def test_same_spot_signoff_and_queue_cluster(self):
+        from PIL import Image
+
+        sheet_dir = self.library / "analysis" / "spot-test"
+        sheet_dir.mkdir(parents=True, exist_ok=True)
+
+        def add_event(name, shade, score, sustained=False):
+            sheet = sheet_dir / f"{name}.jpg"
+            Image.new("RGB", (960, 456), (shade,) * 3).save(sheet, quality=90)
+            with db.connect(db.default_db_path(self.library)) as conn:
+                db.init_db(conn)
+                eid = db.insert_event(
+                    conn, name=name, fingerprint=f"spot-{name}", source_dir="",
+                    library_dir=str(self.library), ingest_mode="reference",
+                    files=[{"camera": "front", "filename": "front.mp4",
+                            "library_path": str(sheet), "source_path": str(sheet),
+                            "size_bytes": 1}])
+                db.upsert_analysis(conn, int(eid), {
+                    "score": float(score), "tier": "review", "reasons": [],
+                    "metrics": {
+                        "cameras": {"front": {"samples": 10, "mean_diff": 2.0,
+                                              "peak_diff": 6.0, "active_ratio": 0.5,
+                                              "max_pct_changed": 30.0}},
+                        "contact_sheets": {"front": str(sheet)},
+                        "detector": {
+                            "longest_streak_samples": 25 if sustained else 0,
+                            "max_area_fraction": 0.3 if sustained else 0.0}},
+                    "vlm": None, "status": "ok", "error": None})
+                return int(eid)
+
+        def labels():
+            data = self.client.get("/api/events").json()
+            return {e["id"]: e["latest_feedback"] for e in data["events"]}
+
+        a = add_event("2026-02-01_10-00-00", 40, 80)
+        b = add_event("2026-02-01_10-05-00", 40, 82)
+        c = add_event("2026-02-01_10-10-00", 40, 84, sustained=True)
+
+        # Top-moment sign-off carries the same-spot bulk in one submit.
+        r = self.client.post(f"/events/{a}/feedback", follow_redirects=False, data={
+            "verdict": "boring", "concern": "none", "note": "top moment sign-off",
+            "label_similar": "1"})
+        self.assertEqual(r.status_code, 303)
+        got = labels()
+        self.assertEqual(got[a], "boring")
+        self.assertEqual(got[b], "boring")   # routine neighbour bulk-labelled
+        self.assertIsNone(got[c])            # erratic exception untouched
+
+        # A Family-marked anchor never bulk-labels its spot neighbours:
+        # same spot does not mean same people. Neither the top-moment
+        # sign-off carry nor the cluster endpoint may use it as an anchor.
+        d = add_event("2026-02-02_10-00-00", 180, 80)
+        e = add_event("2026-02-02_10-05-00", 180, 82)
+        self.client.post(f"/events/{d}/feedback", data={
+            "verdict": "boring", "concern": "none", "tag": "family",
+            "note": "family arrival"})
+        self.client.post(f"/events/{d}/feedback", data={
+            "verdict": "boring", "concern": "none", "note": "top moment sign-off",
+            "label_similar": "1"})
+        self.assertIsNone(labels()[e])
+        queue = self.client.get("/").text
+        self.assertNotIn("Same-Spot Routine", queue)
+        r = self.client.post("/label-spot-cluster", follow_redirects=False,
+                             data={"anchor_id": str(d)})
+        self.assertEqual(r.status_code, 303)
+        self.assertIsNone(labels()[e])
+
+        # A non-family boring anchor in the same cluster re-enables the
+        # panel (family event named as skipped, never an anchor/target);
+        # the cluster endpoint may be addressed via any cluster member.
+        h = add_event("2026-02-02_10-10-00", 180, 78)
+        self.client.post(f"/events/{h}/feedback", data={
+            "verdict": "boring", "concern": "none", "note": "anchor"})
+        queue = self.client.get("/").text
+        self.assertIn("Same-Spot Routine", queue)
+        self.assertIn("Label 1 boring", queue)
+        self.assertIn('class="panel spotpanel"', queue)
+        # Visit guideline links: arrival = first, departure = last,
+        # top-between = highest-scored unlabelled interior event (E here).
+        self.assertIn(f'arrival <a href="/events/{d}">#{d}</a>', queue)
+        self.assertIn(f'departure <a href="/events/{h}">#{h}</a>', queue)
+        self.assertIn(f'top between <a href="/events/{e}">#{e}</a>', queue)
+        self.assertIn(f"family-marked (never bulk anchors/targets): #{d}", queue)
+        r = self.client.post("/label-spot-cluster", follow_redirects=False,
+                             data={"anchor_id": str(d)})
+        self.assertEqual(r.status_code, 303)
+        got = labels()
+        self.assertEqual(got[e], "boring")
+        self.assertIsNone(got[c])
+
+    def test_family_tag_quick_button_and_free_pairing(self):
+        # Detail page offers the one-click Family preset and the dropdown tag.
+        detail = self.client.get(f"/events/{self.event_id}").text
+        self.assertIn(">✓ Family</button>", detail)
+        self.assertNotIn("Family · Interesting", detail)
+        self.assertIn('<option value="family">Family — my family in frame</option>',
+                      detail)
+
+        # Quick button: Interesting + Family, concern left unknown.
+        r = self.client.post(f"/events/{self.event_id}/feedback",
+                             follow_redirects=False, data={
+                                 "verdict": "interesting", "concern": "unknown",
+                                 "tag": "family",
+                                 "note": "family in frame (top moment sign-off)"})
+        self.assertEqual(r.status_code, 303)
+        data = self.client.get("/api/events").json()
+        ev = next(e for e in data["events"] if e["id"] == self.event_id)
+        self.assertEqual(ev["latest_feedback"], "interesting")
+        self.assertIn("family", ev["tags"])
+        self.assertIn('<span class="badge family">Family</span>',
+                      self.client.get("/").text)
+
+        # Free pairing: Boring + Family is accepted too (identity != interest);
+        # aggregated interest stays at the max ranked verdict.
+        r = self.client.post(f"/events/{self.event_id}/feedback",
+                             follow_redirects=False, data={
+                                 "verdict": "boring", "concern": "none",
+                                 "tag": "family", "note": "routine arrival"})
+        self.assertEqual(r.status_code, 303)
+        data = self.client.get("/api/events").json()
+        ev = next(e for e in data["events"] if e["id"] == self.event_id)
+        self.assertEqual(ev["latest_feedback"], "interesting")
+        self.assertIn("family", ev["tags"])
 
     def test_api_events(self):
         r = self.client.get("/api/events")
@@ -240,6 +538,7 @@ class TestWebUi(unittest.TestCase):
             _is_erratic,
             _is_sustained,
             _is_violent,
+            _spot_sessions,
         )
 
         with tempfile.TemporaryDirectory() as td:
@@ -284,6 +583,30 @@ class TestWebUi(unittest.TestCase):
             self.assertTrue(_is_sustained(erratic))
             self.assertFalse(_is_violent(erratic))
             self.assertFalse(_is_sustained(busy))
+            # Cross-camera false sustained (#58 pattern): a 25-frame distant
+            # person in one camera + a close vehicle box in another must not
+            # combine into "sustained presence"; same-camera evidence must.
+            cross = ev_full(7, s2, metrics={
+                "detector": {"max_area_fraction": 0.889,
+                             "longest_streak_samples": 25},
+                "detections": {
+                    "left_pillar": [[t, 0.012, 0.887] for t in range(25)],
+                    "front": [[t, 0.168, 0.168] for t in range(8)]}})
+            self.assertFalse(_is_sustained(cross))
+            self.assertFalse(_is_erratic(cross))
+            same_cam = ev_full(8, s2, metrics={
+                "detections": {
+                    "front": [[t, 0.30, 0.30] for t in range(25)]}})
+            self.assertTrue(_is_sustained(same_cam))
+            # Session splitting: <=45min gaps stay one visit, longer splits.
+            sess = _spot_sessions([
+                {"id": 1, "name": "2026-02-01_10-00-00"},
+                {"id": 2, "name": "2026-02-01_10-40-00"},
+                {"id": 3, "name": "2026-02-01_12-00-00"},
+                {"id": 4, "name": "2026-02-02_10-00-00"},
+            ])
+            self.assertEqual([[e["id"] for e in s] for s in sess],
+                             [[1, 2], [3], [4]])
             violent_ev = ev_full(6, s2, metrics={
                 "cameras": {"front": {"peak_diff": 30, "max_pct_changed": 90}},
                 "detector": {}})
@@ -486,6 +809,58 @@ class TestWebUi(unittest.TestCase):
                         "Sustained motion in back camera"]})
         self.assertTrue(combined[0].startswith("Person in Back camera"))
         self.assertNotIn("Person detected in 9 sampled frame(s)", combined)
+
+        # Event-#4 pattern: distant tiny persons + a constant parked-car box.
+        # The (suppressed) parked box must not lead, minor persons must not
+        # bury the motion reasons that actually scored the event.
+        parked = [[t, 0, 0.81] for t in range(0, 100, 5)]
+        tiny = [[0, 0.0, 0.0], [1, 0.02, 0.02], [2, 0.02, 0.02]]
+        combined4 = _display_reasons({"metrics": {"detections": {
+            "front": tiny, "left_pillar": parked}},
+            "reasons": ["Sustained motion in front camera (activity in 81% of sampled frames)",
+                        "Person detected in 28 sampled frame(s)",
+                        "Something large/close to a camera (largest detected box ~81% of frame)"]})
+        self.assertTrue(combined4[0].startswith("Sustained motion in front camera"))
+        self.assertNotIn("Something large/close", " ".join(combined4))
+        self.assertNotIn("Person detected in 28", " ".join(combined4))
+        self.assertTrue(any(r.startswith("Person in Front camera")
+                            for r in combined4[1:]))
+        # A transient large object is a vehicle pass: context listed after
+        # the motion reasons, never leading them.
+        transient = [[t, 0, 0.0] for t in range(0, 100, 5)] + [[50, 0, 0.5]]
+        combined5 = _display_reasons({"metrics": {"detections": {
+            "left_pillar": transient, "front": tiny}},
+            "reasons": ["Sustained motion in front camera"]})
+        self.assertTrue(combined5[0].startswith("Sustained motion in front camera"))
+        self.assertTrue(any(r.startswith(
+            "Close vehicle/object pass in Left pillar camera") for r in combined5[1:]))
+
+    def test_detail_tagging_bar_at_top(self):
+        # Tagging status/progress sits in the top nav bar (above the player),
+        # so prev/next paging shows done/not-done without scrolling down.
+        r = self.client.get(f"/events/{self.event_id}")
+        self.assertIn("Not tagged yet", r.text)
+        self.assertIn("Labelled <strong>0 of 1</strong>", r.text)
+        self.assertIn("No untagged after this", r.text)
+        self.assertLess(r.text.index("Labelled <strong>0 of 1</strong>"),
+                        r.text.index("<video"))
+        self.assertLess(r.text.index("Not tagged yet"),
+                        r.text.index('name="verdict"'))
+        # Top-moment sign-off strip above the player, with review options.
+        self.assertIn("Top moment sign-off", r.text)
+        self.assertIn("No moment windows", r.text)  # synthetic event: no series
+        self.assertIn("Sign off boring", r.text)
+        self.assertIn("[This event]", r.text)
+        self.assertLess(r.text.index("Top moment sign-off"),
+                        r.text.index("<video"))
+
+        self.client.post(f"/events/{self.event_id}/feedback",
+                         data={"verdict": "boring", "concern": "none"})
+        r = self.client.get(f"/events/{self.event_id}")
+        self.assertIn("Labelled <strong>1 of 1</strong>", r.text)
+        self.assertIn('fb-boring">Boring<', r.text)
+        self.assertIn("Concern: none", r.text)
+        self.assertNotIn("Not tagged yet", r.text)
 
     def test_invalid_verdict_and_missing_event(self):
         r = self.client.post(

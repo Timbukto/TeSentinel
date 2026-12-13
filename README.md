@@ -30,6 +30,24 @@ Every Sentry trigger saves ~11 minutes from up to 6 cameras — and firmware
   (vandalism risk) — then keep only super-interesting or genuine-concern
   footage. Everything else can be bulk-removed to a 30-day trash while its
   labels/metrics stay in the DB to keep improving the filters.
+- **Face recognition that knows your family — and leaves strangers alone.**
+  Most top-of-queue REVIEW events turn out to be you or your family doing
+  ordinary things — cleaning, loading, arriving home. The local **Face
+  enrollment** page (`/faces`) fixes that at the source: tag one clear photo
+  per person once (visa photos are perfect), each child by name — children
+  can carry an optional birth month (never the exact day) so their enrollment
+  drops automatically at 18 unless they consent as adults to stay — and familiar
+  faces can be recognised as familiar instead of reviewed as suspicious.
+  Enrollment is opt-in, person by person — untagged faces are simply ignored,
+  so there's no tagging-everything chore, and templates never leave your
+  machine. Strangers get the opposite treatment, deliberately: tag a few
+  “Not like us” and they exist only to prove the family match *doesn't* fire
+  on them — scored in memory, folded into aggregate-only statistics (numbers,
+  not faces), then the crop and tag are discarded (tags expire in 30 days
+  either way). No template is ever built from a stranger, there's no stranger
+  gallery to leak, pool or misuse, and a family match only ever deprioritises
+  an event — it never deletes footage, never labels a person suspicious, and
+  searching by date/time always overrides it.
 - **Built to improve together:** one shared labelling taxonomy everywhere,
   designed so anonymized feature/label records can be pooled across owners
   to improve filters for everyone — footage, faces, plates and biometric
@@ -68,8 +86,10 @@ review, label and retention, step by step.
 
 > Status (Dec 2026): the owner's real 96-event library has been processed
 > end-to-end (decrypt → parallel GPU analysis → review). Owner labelling for
-> Phase-0 calibration is in progress; validate recall on your own footage
-> before trusting the "likely boring" tier.
+> Phase-0 calibration is in progress, and the local face-enrollment tagging
+> page has shipped — matcher validation on owner-tagged photos is the next
+> gate. Validate recall on your own footage before trusting the
+> "likely boring" tier.
 
 ## 60-second demo
 
@@ -143,6 +163,13 @@ was triggered by activity; proximity, dwell and novelty for that spot are.
   again won't resolve them, and they don't mean going to inspect the car),
   door-open/no-risk (geometry rules contact out), and definite dings
   (contact visible — kept as evidence, never bulk-removed).
+  The **Family** tag marks your household's arrival/departure without touching those axes —
+  family at the car is almost always the interesting capture (doors, handles,
+  loading), so its top-moment button presets Interesting + Family in one click.
+- **Tag family faces once** on the Face enrollment page (`/faces`): one clear
+  photo per person, children named individually. Strangers as “Not like us”
+  are validation-only — never enrolled, never templated; scoring keeps
+  aggregate numbers and discards the crop. Untagged faces are ignored.
 - **Remove routine footage** with the labelled-bulk action; the 30-day
   trash is restorable, and labels/metrics stay in the DB for calibration.
 
@@ -164,6 +191,18 @@ Details and the gap-deadline formula: [GUIDE.md §8](GUIDE.md#8-storage-planning
   is decrypted locally and never uploaded. Tokens live only in a gitignored
   `.env` (never commit/share; there is deliberately no `--token` flag).
 - Web UI binds to `127.0.0.1` by default. Footage never leaves the machine.
+- Face enrollment is opt-in and local: only consented, tagged family photos
+  can ever become templates (which never leave the machine). Strangers are
+  never enrolled — “Not like us” samples contribute aggregate validation
+  numbers only (`face_enrollment/validation_stats.json`), then their crop
+  and tag are discarded; tags also expire after 30 days.
+- Agent-assisted review is **entirely optional** and out-of-process (skip it
+  freely — the tool is complete without it): this tool never sends
+  footage anywhere itself. If *you* open an agent pack with a cloud LLM, the
+  frames (which may include family faces) leave your machine under that
+  provider’s terms — get informed consent from the adults depicted first
+  (guardian decision for minors), prefer a local agent, and never include
+  enrollment photos in a pack. See Guide §6.5.
 
 ## Honest limitations
 
@@ -171,8 +210,13 @@ Details and the gap-deadline formula: [GUIDE.md §8](GUIDE.md#8-storage-planning
   are still; the YOLO detector enables proximity/dwell features.
 - No intent inference: "person crouching by wheel" is flagged for *your*
   review, never asserted as vandalism. Interest ≠ threat.
-- Owner vs. stranger isn't distinguished visually (no face recognition, by
-  design) — your labels/context carry that judgement.
+- Owner/family face matching is enrollment-only and still being validated:
+  only consented, tagged family members can match, untagged faces are
+  ignored as identities, and strangers are never enrolled ("Not like us"
+  contributes aggregate validation statistics only). Until that validation
+  passes, your labels/context carry the owner-vs-stranger judgement — and a
+  match, once trusted, will only ever deprioritise an event, never delete it
+  or label a person suspicious.
 - Night-IR, rain and fisheye degrade everything; thresholds need per-condition
   calibration on real labelled footage (in progress).
 - Encrypted `event.json`/`thumb.png` sidecars use an in-car key and aren't
@@ -185,7 +229,9 @@ Details and the gap-deadline formula: [GUIDE.md §8](GUIDE.md#8-storage-planning
   Go/no-go gate for trusting tiers — public samples can't substitute
   (see [validation history](docs/VALIDATION.md)).
 - **Phase 1:** per-camera "your car" zones, arrival/driving-segment filter,
-  peak-window trimmed review, better dwell tracking.
+  peak-window trimmed review, better dwell tracking, and owner/family face
+  matching on top of enrollment tagging (validate on tagged photos + aggregate-only
+  "Not like us" negatives before any queue deprioritisation is trusted).
 - **Phase 2:** VLM pass on survivors (desktop profile) compared against labels.
 - **Phase 3:** feedback-driven personal rules ("ignore the neighbour's
   morning walk", "my cleaning sessions are routine").

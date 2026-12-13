@@ -5,6 +5,7 @@ from pathlib import Path
 
 from tesentinel import db
 from tesentinel.analyze import (
+    _detector_features,
     analyze_library,
     build_reasons,
     camera_motion_score,
@@ -65,6 +66,17 @@ class TestScoring(unittest.TestCase):
         self.assertIn("largest box ~31% of frame", reasons[0])
         self.assertIn("longest run 9 frames", reasons[0])
         self.assertTrue(any("Sustained motion in front camera" in r for r in reasons))
+
+    def test_vehicle_boxes_do_not_inflate_proximity(self):
+        # Passing cars fill fisheye frames routinely: their box size must
+        # not count toward proximity scoring (persons/animals only).
+        feats = _detector_features({"front": [
+            [{"label": "car", "area_fraction": 0.9}],
+            [{"label": "person", "area_fraction": 0.02}],
+            [{"label": "dog", "area_fraction": 0.5}],
+        ]})
+        self.assertEqual(feats["max_area_fraction"], 0.5)
+        self.assertEqual(feats["counts_by_label"]["car"], 1)
 
     def test_detector_boost(self):
         self.assertEqual(detector_boost({}), 0.0)

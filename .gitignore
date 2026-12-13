@@ -18,6 +18,9 @@ demo_source/
 models/*.pt
 models/*.onnx
 models/*.engine
+**/face_enrollment/
+**/face_enrolment/
+**/face_models/
 *.db
 *.sqlite
 *.sqlite3

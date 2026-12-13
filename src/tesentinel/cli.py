@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, analyze, config as config_mod, db, ingest as ingest_mod
+from . import __version__, agentpack, analyze, config as config_mod, db, ingest as ingest_mod
 from . import decrypt as decrypt_mod
 from . import library_manage
 from . import report as report_mod
@@ -196,6 +196,52 @@ def cmd_feedback(args) -> int:
     return 0
 
 
+def cmd_agent_pack(args) -> int:
+    tiers = tuple(t.strip() for t in args.tiers.split(",") if t.strip())
+    try:
+        result = agentpack.generate_agent_pack(
+            args.library, db_path=_db_path(Path(args.library), args.db),
+            out_path=args.out, limit=args.limit, tiers=tiers,
+            include_labelled=args.include_labelled, force=args.force,
+            hero_only=getattr(args, "hero_only", False),
+            smart_select=getattr(args, "smart_select", False))
+    except FileExistsError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2))
+    print("\nHeads-up: this pack contains footage frames (may include family "
+          "faces). Only open it with an agent/provider the adults depicted have "
+          "consented to (guardian decision for minors); prefer a local agent. "
+          "See the consent notice at the top of the pack.")
+    print(f"\nPoint a vision-capable agent at this pack, have it fill the "
+          f"Agent verdict blocks, then run:\n"
+          f"  python -m tesentinel agent-import --library {args.library} "
+          f"--pack {result['pack_md']}")
+    return 0
+
+
+def cmd_agent_import(args) -> int:
+    pack = Path(args.pack)
+    if not pack.is_file():
+        print(f"error: no such pack file: {pack}", file=sys.stderr)
+        return 1
+    proposals, issues = agentpack.parse_agent_pack(
+        pack.read_text(encoding="utf-8", errors="replace"))
+    for issue in issues:
+        print(f"warning: {issue}", file=sys.stderr)
+    if args.json:
+        print(json.dumps({"proposals": proposals, "issues": issues}, indent=2))
+        return 0
+    if not proposals:
+        print("No filled agent verdicts found (interest: still placeholder?).")
+        return 0
+    print(f"{len(proposals)} agent proposal(s) — review each, then run the "
+          f"ones you accept (proposals are NOT recorded automatically):")
+    for proposal in proposals:
+        print(agentpack.feedback_command(proposal, args.library))
+    return 0
+
+
 def cmd_remove_event(args) -> int:
     try:
         result = library_manage.remove_event(Path(args.library), args.event, db_path=args.db)
@@ -319,12 +365,30 @@ def build_parser() -> argparse.ArgumentParser:
                     help="vandalism/damage concern, judged separately from interest")
     fb.add_argument("--camera", default=None,
                     help="camera angle this label applies to (default: whole event)")
-    fb.add_argument("--tag", choices=["possible_ding", "door_no_risk", "definite_ding"], default=None,
-                    help="possible_ding = angle cannot confirm/deny contact; door_no_risk = geometry rules it out; definite_ding = contact visible")
+    fb.add_argument("--tag", choices=["possible_ding", "door_no_risk", "definite_ding", "family"], default=None,
+                    help="possible_ding = angle cannot confirm/deny contact; door_no_risk = geometry rules it out; definite_ding = contact visible; family = my family in frame (identity tag, pair with any verdict)")
     fb.add_argument("--note", default=None)
     fb.add_argument("--library", required=True)
     fb.add_argument("--db", default=None)
     fb.set_defaults(func=cmd_feedback)
+
+    ap = sub.add_parser("agent-pack", help="(optional) write a Markdown pack of the most striking events (best frame + contact sheet per event) for a vision agent to classify; proposals only, nothing is labelled")
+    ap.add_argument("--library", required=True)
+    ap.add_argument("--db", default=None)
+    ap.add_argument("--out", default=None, help="pack path (default: <library>/reports/agent_review.md)")
+    ap.add_argument("--limit", type=int, default=20, help="max events, most striking first (default 20)")
+    ap.add_argument("--tiers", default="review,brief_look", help="comma-separated tiers to include (default: review,brief_look)")
+    ap.add_argument("--include-labelled", action="store_true", help="also include events that already have owner/agent feedback (default: unlabelled only)")
+    ap.add_argument("--force", action="store_true", help="overwrite an existing pack even if it contains filled verdicts")
+    ap.add_argument("--hero-only", action="store_true", help="embed only the striking hero frame per event (halves image/token count; contact sheets linked as paths)")
+    ap.add_argument("--smart-select", action="store_true", help="prioritise events with no boring same-spot neighbour (not deterministically bulkable) so agent tokens go to genuine review work")
+    ap.set_defaults(func=cmd_agent_pack)
+
+    ai = sub.add_parser("agent-import", help="(optional) read a filled agent pack and print the validated `feedback` commands for the proposals (records nothing itself)")
+    ai.add_argument("--library", required=True)
+    ai.add_argument("--pack", required=True, help="filled agent_review.md from `agent-pack`")
+    ai.add_argument("--json", action="store_true", help="emit proposals as JSON instead of shell commands")
+    ai.set_defaults(func=cmd_agent_import)
 
     rm = sub.add_parser("remove-event", help="move an event's library footage to trash (30-day purge window; labels/scores kept)")
     rm.add_argument("event", help="event id or unique name substring")
