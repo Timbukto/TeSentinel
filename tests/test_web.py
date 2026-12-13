@@ -64,6 +64,10 @@ class TestWebUi(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["events"], 1)
         queue = self.client.get("/").text
+        # Sticky filter toolbar is opaque: cards scroll cleanly beneath
+        # it instead of ghosting through a translucent background.
+        self.assertIn("background:#14161a", queue)
+        self.assertIn('aria-label="Score"', queue)
         self.assertIn("<h1>Tesla Sentry Review Queue</h1>", queue)
         self.assertIn('class="brandlogo" src="/favicon.svg"', queue)
         self.assertIn("<title>Tesla Sentry Review Queue</title>", queue)
@@ -603,6 +607,60 @@ class TestWebUi(unittest.TestCase):
         self.assertNotIn('id="rate"', r.text)
         self.assertIn('name="verdict"', r.text)
         self.assertIn("/contact/front", r.text)
+        # Camera switcher is a toggle group (aria-pressed), not a broken
+        # tablist; the score bar carries an accessible name/value text.
+        self.assertIn('role="group" aria-label="Camera view"', r.text)
+        self.assertIn('aria-pressed="true"', r.text)
+        self.assertNotIn("aria-selected", r.text)
+        self.assertIn('aria-label="Score"', r.text)
+        self.assertIn('aria-valuetext="82 of 100"', r.text)
+        self.assertIn(".sub a,.hint a{text-decoration:underline", r.text)
+        self.assertIn(".segbar button.staticseg{color:var(--mut)}", r.text)
+
+    def test_detail_fileless_event_has_no_player_chrome(self):
+        # An event with no files renders the plain no-video note without
+        # dead player controls (All angles / Replay / Speed / hint).
+        with db.connect(db.default_db_path(self.library)) as conn:
+            db.init_db(conn)
+            eid = db.insert_event(
+                conn, name="2026-01-05_09-00-00", fingerprint="fileless",
+                source_dir="", library_dir=str(self.library),
+                ingest_mode="reference", files=[])
+            db.upsert_analysis(conn, int(eid), {
+                "score": 12.0, "tier": "brief_look", "reasons": ["No files"],
+                "metrics": {"cameras": {}}, "vlm": None, "status": "ok",
+                "error": None})
+        r = self.client.get(f"/events/{int(eid)}")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("No video files recorded for this event.", r.text)
+        self.assertNotIn('id="showAll"', r.text)
+        self.assertNotIn('id="replay"', r.text)
+        self.assertNotIn("One angle at a time", r.text)
+        self.assertNotIn("<video", r.text)
+
+    def test_detail_missing_media_file_shows_note_not_broken_player(self):
+        # A clip whose file is absent from disk (e.g. reference-mode
+        # stick unplugged) must say so instead of rendering a silently
+        # broken <video> that 404s.
+        missing = self.library / "events" / "gone" / "front.mp4"
+        with db.connect(db.default_db_path(self.library)) as conn:
+            db.init_db(conn)
+            eid = db.insert_event(
+                conn, name="2026-01-06_09-00-00", fingerprint="missing-media",
+                source_dir="", library_dir=str(self.library),
+                ingest_mode="reference",
+                files=[{"camera": "front",
+                        "filename": "2026-01-06_09-00-00_front.mp4",
+                        "library_path": str(missing),
+                        "source_path": str(missing), "size_bytes": 1}])
+            db.upsert_analysis(conn, int(eid), {
+                "score": 12.0, "tier": "brief_look", "reasons": ["Gone"],
+                "metrics": {"cameras": {}}, "vlm": None, "status": "ok",
+                "error": None})
+        r = self.client.get(f"/events/{int(eid)}")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Media file(s) missing on disk", r.text)
+        self.assertNotIn("<video", r.text)
 
     def test_merged_endpoint_single_segment(self):
         # One segment: merged endpoint serves that file directly (no ffmpeg).
@@ -675,6 +733,9 @@ class TestWebUi(unittest.TestCase):
         tomb = self.client.get(f"/events/{self.event_id}")
         self.assertEqual(tomb.status_code, 200)
         self.assertIn("Removed event", tomb.text)
+        # Trash time renders in the friendly house format, not raw ISO.
+        self.assertIn("Footage moved to trash on ", tomb.text)
+        self.assertNotIn("+00:00", tomb.text)
         with db.connect(db.default_db_path(self.library)) as conn:
             db.init_db(conn)
             row = conn.execute(
@@ -820,6 +881,13 @@ class TestWebUi(unittest.TestCase):
                 "cameras": {"front": {"peak_diff": 30, "max_pct_changed": 90}},
                 "detector": {}})
             self.assertTrue(_is_violent(violent_ev))
+            # Series-only violent (older analysis without the aggregate):
+            # must agree with the detail page's VIOLENT window badge.
+            series_violent = ev_full(9, s2, metrics={
+                "cameras": {"front": {"peak_diff": 30}},
+                "series": {"front": [[0, 1.0, 10.0], [1, 1.0, 88.0]]}})
+            self.assertTrue(_is_violent(series_violent))
+            self.assertTrue(_is_erratic(series_violent))
 
     def test_erratic_filter_and_badge(self):
         sheet = self.library / "analysis" / f"event-{self.event_id}" / "contact_front.jpg"

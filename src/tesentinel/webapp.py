@@ -129,7 +129,7 @@ h3{font-size:15px}
 .stat{display:inline-flex;align-items:baseline;gap:7px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px;color:var(--ink);font-size:13px;text-transform:uppercase;letter-spacing:.05em;transition:transform .12s ease,border-color .12s ease}
 .stat b{font-size:17px;font-variant-numeric:tabular-nums;letter-spacing:0}
 a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px)}
-.toolbar{position:sticky;top:0;z-index:5;display:flex;gap:12px;flex-wrap:wrap;align-items:end;background:rgba(14,15,17,.92);border:1px solid var(--line);border-radius:6px;padding:12px;margin:16px 0}
+.toolbar{position:sticky;top:0;z-index:5;display:flex;gap:12px;flex-wrap:wrap;align-items:end;background:#14161a;border:1px solid var(--line);border-radius:6px;padding:12px;margin:16px 0}
 .toolbar label,.feedbackform label{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 .card{display:grid;grid-template-columns:148px 1fr;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden;margin:8px 0;transition:transform .12s ease,border-color .12s ease}
 .card:hover{transform:translateY(-1px);border-color:#41474f}
@@ -144,7 +144,7 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .hoverzoom.show{opacity:1;visibility:visible}
 .cardbody{padding:10px 14px 12px;min-width:0}
 .card .reasons{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.cardhead{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.cardhead{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}
 .titlerow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
 .titlerow h2 a{color:var(--ink)}
 .titlerow h2 a:hover{color:var(--amber)}
@@ -184,7 +184,7 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .segbar button.erraticseg{border-color:#b91c1c;background:#2a1215}
 .moments button.erraticbtn{border-color:#b91c1c;background:#2a1215}
 #camwrap.erratic-only .moments button:not(.erraticbtn){display:none}
-#camwrap.erratic-only .segbar button:not(.erraticseg){opacity:.45}
+#camwrap.erratic-only .segbar button:not(.erraticseg){color:var(--mut)}
 #erraticToggle.active{border-color:var(--amber);color:var(--amber)}
 .reanalysed{background:#134e4a;color:#99f6e4}
 .dangerbtn{border-color:#7a2b2b;background:#2a1517}
@@ -192,7 +192,7 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .bar{height:6px;background:var(--line);border-radius:3px;margin:12px 0 10px;overflow:hidden}
 .bar>div{height:100%;background:var(--amber);border-radius:3px}
 .reasons{margin:0;padding-left:18px;color:#c6ccd3}
-.reasons li{margin:2px 0}
+.reasons li{margin:2px 0;overflow-wrap:anywhere}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
 .grid.sheets{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
 video{width:100%;background:#000;border-radius:6px;display:block}
@@ -213,7 +213,7 @@ input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--ambe
 .campanel{margin:0}
 .segbar{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .segbar button{font-size:12px;font-variant-numeric:tabular-nums;padding:4px 10px;flex:1 1 64px}
-.segbar button.staticseg{opacity:.45}
+.segbar button.staticseg{color:var(--mut)}
 .segbar button.momentseg{border-color:var(--amber);background:#2a2113}
 .seglabel{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin-top:10px}
 .moments{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
@@ -238,26 +238,26 @@ th{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--mut)
 .err{color:#f87171}
 pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:12px;overflow-x:auto}
 .detailgrid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+.detailgrid>*{min-width:0}
 .sidecol .panel{margin-top:0}
 .camfocus{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .focustab{display:inline-flex;align-items:center;gap:8px;font-weight:600}
 .focustab img{width:72px;height:44px;object-fit:cover;border-radius:4px;display:block}
 .focustab.active{border-color:var(--amber);background:var(--panel2)}
-.focustab.nomoments{opacity:.45}
 .focustab.nomoments img{filter:grayscale(80%)}
-.campanel.nomoment{opacity:.55}
-.campanel.nomoment video{filter:grayscale(70%)}
-.campanel.nomoment.active{opacity:1}
-.campanel.nomoment.active video{filter:none}
+.campanel.nomoment video{opacity:.55;filter:grayscale(70%)}
+.campanel.nomoment.active video{opacity:1;filter:none}
 .focustab small{color:var(--mut);font-weight:500}
 .focuswrap .campanel{display:none;margin:0}
 .focuswrap .campanel.active{display:block}
 .focuswrap video{max-height:72vh}
 .focuswrap.allcams{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.focuswrap.allcams>*{min-width:0}
 .focuswrap.allcams .campanel{display:block}
 .segbar button.active{border-color:var(--amber);background:var(--panel2)}
 .hint{color:var(--mut);font-size:13px;margin:8px 0 0}
-@media (max-width:900px){.detailgrid{grid-template-columns:1fr}.focuswrap.allcams{grid-template-columns:1fr}}
+.sub a,.hint a{text-decoration:underline;text-underline-offset:3px}
+@media (max-width:900px){.detailgrid{grid-template-columns:minmax(0,1fr)}.focuswrap.allcams{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:680px){
   .wrap{padding:20px 14px 56px}
   .card{grid-template-columns:112px 1fr}
@@ -337,7 +337,7 @@ function setFocus(cam){
   focusTabs.forEach(b=>{
     const on = b.dataset.focusCam===cam;
     b.classList.toggle('active', on);
-    b.setAttribute('aria-selected', on ? 'true' : 'false');
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
   if(focusWrap && !focusWrap.classList.contains('allcams')) syncTo(t, wasPlaying);
 }
@@ -729,6 +729,15 @@ def _event_display_time(name: str) -> str:
     dt = _parse_event_dt(name)
     if dt is None:
         return ""
+    return f"{dt:%a, %b} {dt.day}, {dt.year} · {_fmt12(dt)}"
+
+
+def _fmt_iso_dt(value: Any) -> str:
+    """Friendly label for an ISO timestamp (e.g. a trash-move time)."""
+    try:
+        dt = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return str(value)
     return f"{dt:%a, %b} {dt.day}, {dt.year} · {_fmt12(dt)}"
 
 
@@ -1174,11 +1183,26 @@ def _similar_events(events: list[dict[str, Any]], anchor: dict[str, Any],
 
 
 def _is_violent(e: dict[str, Any]) -> bool:
-    """Singular excessive moment: >=85% of a camera frame changed at once."""
-    return any(
-        float(cm.get("max_pct_changed") or 0) >= 85
-        for cm in ((e.get("metrics") or {}).get("cameras") or {}).values()
-    )
+    """Singular excessive moment: >=85% of a camera frame changed at once.
+
+    Reads the per-camera aggregate, falling back to the persisted 1s
+    series (the same source the detail page's VIOLENT window badge uses)
+    so older analyses without the aggregate still count/filter/guard
+    consistently with what the detail page shows.
+    """
+    metrics = e.get("metrics") or {}
+    if any(float(cm.get("max_pct_changed") or 0) >= 85
+           for cm in (metrics.get("cameras") or {}).values()):
+        return True
+    for rows in (metrics.get("series") or {}).values():
+        for r in rows or []:
+            if isinstance(r, (list, tuple)) and len(r) >= 3:
+                try:
+                    if float(r[2]) >= 85:
+                        return True
+                except (TypeError, ValueError):
+                    continue
+    return False
 
 
 def _is_sustained(e: dict[str, Any]) -> bool:
@@ -1702,8 +1726,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       <div class="score">{score:.0f}<small> /100</small></div>
     </div>
     {_time_html}
-    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
-         aria-valuenow="{bar_w:.0f}"><div style="width:{bar_w:.0f}%"></div></div>
+    <div class="bar" role="progressbar" aria-label="Score" aria-valuemin="0" aria-valuemax="100"
+         aria-valuenow="{bar_w:.0f}" aria-valuetext="{score:.0f} of 100"><div style="width:{bar_w:.0f}%"></div></div>
     <ul class="reasons">{reasons}</ul>
   </div>
 </article>""")
@@ -2254,7 +2278,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 <header class="head">
   <p class="eyebrow">Removed event</p>
   <h1>#{event['id']} {html.escape(event['name'])}</h1>
-  <p class="sub">Footage moved to trash on {html.escape(str(event["removed_at"]))} (score
+  <p class="sub">Footage moved to trash on {html.escape(_fmt_iso_dt(event["removed_at"]))} (score
   {html.escape(str(event["score"]))}, labels and scores retained in the library record).
   Trash is purged after 30 days via <code>tesentinel purge-trash</code>.</p>
   <form method="post" action="/events/{event_id}/restore">
@@ -2441,23 +2465,28 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 f" · active {float(_cm.get('active_ratio') or 0):.0%}"
                 if _cm else ""
             )
+            _missing_files = [f for f in cam_files
+                              if not Path(f.get("library_path") or "").exists()]
+            _media_html = (
+                '<p class="hint">Media file(s) missing on disk — footage unavailable '
+                'for this camera.</p>'
+                if _missing_files else
+                f'<video controls muted playsinline preload="metadata" data-cam="{html.escape(cam)}" '
+                f'data-file-id="{first["id"]}" src="/events/{event_id}/merged/{quote(cam)}"></video>'
+                f'{seglabel_html}<div class="segbar">{seg_buttons}</div>{moments_html}')
             panels.append(f"""
 <section class="panel campanel{' active' if cam == best_cam else ''}{' nomoment' if _has_series and not _windows else ''}" data-cam-panel="{html.escape(cam)}">
   <div class="cardhead">
     <div><strong>{html.escape(CAMERA_LABELS.get(cam, cam))}</strong>
       <span class="sub">{len(cam_files)} segment(s) · {total:.0f}s timeline{_motion_bits}</span></div>
   </div>
-  <video controls muted playsinline preload="metadata" data-cam="{html.escape(cam)}"
-         data-file-id="{first['id']}" src="/events/{event_id}/merged/{quote(cam)}"></video>
-  {seglabel_html}
-  <div class="segbar">{seg_buttons}</div>
-  {moments_html}
+  {_media_html}
 </section>""")
         videos = panels
         focus_tabs = "".join(
             f'<button type="button" class="focustab{" active" if cam == best_cam else ""}'
             f'{" nomoments" if _has_series and not _windows_by_cam.get(cam) else ""}" '
-            f'data-focus-cam="{html.escape(cam)}" title="{html.escape(CAMERA_HINTS.get(cam, ""), quote=True)}" aria-selected="{"true" if cam == best_cam else "false"}">'
+            f'data-focus-cam="{html.escape(cam)}" title="{html.escape(CAMERA_HINTS.get(cam, ""), quote=True)}" aria-pressed="{"true" if cam == best_cam else "false"}">'
             + (f'<img src="/events/{event_id}/best/{quote(cam)}" alt="" loading="lazy" '
                f'onerror="this.onerror=null;this.src=&quot;/events/{event_id}/contact/{quote(cam)}&quot;">'
                if cam in (event["contact_sheets"] or {})
@@ -2623,14 +2652,22 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             _ttags = "".join(
                 f' <span class="badge {"violent" if _k == "violent" else "sustained"}">{_k.upper()}</span>'
                 for _k in ("violent", "sustained") if _tw.get(_k))
+            _top_missing = any(
+                not Path(f.get("library_path") or "").exists()
+                for f in event["files"] if f.get("camera") == _top_cam)
+            _top_media_html = (
+                '<p class="hint">Media file(s) missing on disk — the moment clip is '
+                'unavailable; judge from the metrics/timeline below.</p>'
+                if _top_missing else
+                f'<video id="topMomentVideo" data-t0="{_tw["t0"]}" data-t1="{_tw["t1"]}" controls muted loop autoplay playsinline preload="metadata" '
+                f'src="/events/{event_id}/merged/{quote(_top_cam)}"></video>')
             _top_moment_html = f"""
 <section class="panel topmoment">
   <div class="cardhead"><strong>Top moment sign-off</strong>
     <span class="sub">{html.escape(CAMERA_LABELS.get(_top_cam, _top_cam))} · {_tlabel} ·
     score {float(_tw.get("score") or 0):.1f} · peak change {float(_tw.get("peak_pct") or 0):.0f}% ·
     largest person {float(_tw.get("max_person_area") or 0):.0%}{_ttags}</span></div>
-  <video id="topMomentVideo" data-t0="{_tw["t0"]}" data-t1="{_tw["t1"]}" controls muted loop autoplay playsinline preload="metadata"
-         src="/events/{event_id}/merged/{quote(_top_cam)}"></video>
+  {_top_media_html}
   {_spot_line}
   <div class="actions">
     <span>{_review_html}</span>
@@ -2684,6 +2721,32 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   </div>
 </section>"""
 
+        # Player chrome (camera tabs + controls + hint) only makes sense
+        # when the event actually has footage; a fileless event shows the
+        # plain "No video files recorded" note in the wrap below.
+        _player_controls_html = ""
+        _player_hint_html = ""
+        if videos:
+            _player_controls_html = f"""
+    <div class="camfocus" role="group" aria-label="Camera view">
+      {focus_tabs}
+      <button id="showAll" type="button" aria-pressed="false">All angles</button>
+    </div>
+    <div class="controls simple">
+      <button id="replay" type="button">↺ Replay from start</button>
+      <span>Speed</span>
+      <span class="speedbtns" role="group" aria-label="Playback speed">
+        <button type="button" data-rate="1" class="active">1×</button>
+        <button data-rate="2">2×</button>
+        <button data-rate="4">4×</button>
+      </span>
+      <button id="erraticToggle" type="button" aria-pressed="false">Erratic moments only</button>
+    </div>"""
+            _player_hint_html = """
+    <p class="hint">One angle at a time, full width — the timeline is the whole event for this angle,
+    merged from its one-minute segments. Time buttons jump between minutes, Moments jump to the action.
+    All angles shows every view at once.</p>"""
+
         body = f"""
 <p class="back"><a href="/">← Queue</a></p>
 <div class="nav tagbar">
@@ -2707,29 +2770,14 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <div class="cardhead">
     <p class="sub" style="margin:0">Score <span class="score">{score:.0f}<small> /100</small></span></p>
   </div>
-  <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
-       aria-valuenow="{bar_w:.0f}"><div style="width:{bar_w:.0f}%"></div></div>
+  <div class="bar" role="progressbar" aria-label="Score" aria-valuemin="0" aria-valuemax="100"
+       aria-valuenow="{bar_w:.0f}" aria-valuetext="{score:.0f} of 100"><div style="width:{bar_w:.0f}%"></div></div>
 </header>
 <div class="detailgrid">
   <div class="focuscol">
-    <div class="camfocus" role="tablist" aria-label="Camera view">
-      {focus_tabs}
-      <button id="showAll" type="button" aria-pressed="false">All angles</button>
-    </div>
-    <div class="controls simple">
-      <button id="replay" type="button">↺ Replay from start</button>
-      <span>Speed</span>
-      <span class="speedbtns" role="group" aria-label="Playback speed">
-        <button type="button" data-rate="1" class="active">1×</button>
-        <button data-rate="2">2×</button>
-        <button data-rate="4">4×</button>
-      </span>
-      <button id="erraticToggle" type="button" aria-pressed="false">Erratic moments only</button>
-    </div>
+    {_player_controls_html}
     <div id="camwrap" class="focuswrap">{''.join(videos) if videos else '<p>No video files recorded for this event.</p>'}</div>
-    <p class="hint">One angle at a time, full width — the timeline is the whole event for this angle,
-    merged from its one-minute segments. Time buttons jump between minutes, Moments jump to the action.
-    All angles shows every view at once.</p>
+    {_player_hint_html}
   </div>
   <aside class="sidecol">
     <section class="panel">
