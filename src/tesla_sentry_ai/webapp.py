@@ -138,6 +138,9 @@ input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--ambe
 .moments{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
 .moments .mlabel{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 .moments button{font-size:12px;font-variant-numeric:tabular-nums;border-color:#7a5a1e;background:#2a2113}
+.controls.simple{position:fixed;top:auto;right:16px;bottom:16px;z-index:40;margin:0;background:rgba(23,25,29,.95);box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.speedbtns{display:inline-flex;gap:6px;align-items:center}
+.speedbtns button.active{border-color:var(--amber);background:var(--panel2);color:var(--amber)}
 .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
 table{border-collapse:collapse;width:100%;background:var(--panel)}
 td,th{border-bottom:1px solid var(--line);padding:8px 12px;font-size:13px;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -185,6 +188,7 @@ document.querySelectorAll('video[data-cam]').forEach(el=>{
 });
 const allVids = Object.values(players);
 let wantPlaying = false;
+let currentRate = 1;
 function visibleVids(){
   if(!focusWrap || focusWrap.classList.contains('allcams')) return allVids;
   const a = document.querySelector('.campanel.active video[data-cam]');
@@ -207,6 +211,7 @@ function syncTo(t, play){
 }
 allVids.forEach(v=>{
   v.addEventListener('play', ()=>{ wantPlaying = true; });
+  v.addEventListener('loadedmetadata', ()=>{ v.playbackRate = currentRate; });
   v.addEventListener('pause', ()=>{ if(!v.ended) wantPlaying = false; });
   v.addEventListener('timeupdate', ()=>markSegButtons(v.dataset.cam, v.currentTime || 0));
 });
@@ -220,6 +225,14 @@ const replayBtn = document.getElementById('replay');
 if(replayBtn) replayBtn.addEventListener('click', ()=>{
   wantPlaying = true;
   syncTo(0, true);
+});
+document.querySelectorAll('[data-rate]').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    currentRate = parseFloat(btn.dataset.rate);
+    allVids.forEach(x=>{ x.playbackRate = currentRate; });
+    document.querySelectorAll('[data-rate]').forEach(b=>b.classList.toggle('active', b===btn));
+    btn.blur();  // spacebar should control the video again, not re-trigger speed
+  });
 });
 const focusTabs = Array.from(document.querySelectorAll('[data-focus-cam]'));
 const showAllBtn = document.getElementById('showAll');
@@ -952,6 +965,15 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <div class="camfocus" role="tablist" aria-label="Camera view">
       {focus_tabs}
       <button id="showAll" type="button" aria-pressed="false">All angles</button>
+    </div>
+    <div class="controls simple">
+      <button id="replay" type="button">↺ Replay from start</button>
+      <span>Speed</span>
+      <span class="speedbtns" role="group" aria-label="Playback speed">
+        <button type="button" data-rate="1" class="active">1×</button>
+        <button data-rate="2">2×</button>
+        <button data-rate="4">4×</button>
+      </span>
     </div>
     <div id="camwrap" class="focuswrap">{''.join(videos) if videos else '<p>No video files recorded for this event.</p>'}</div>
     <p class="hint">One angle at a time, full width — the timeline is the whole event for this angle,
