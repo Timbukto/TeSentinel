@@ -136,12 +136,12 @@ never decrypted or imported. Scope the decrypt to Sentry events:
 # Validate first on ONE event folder (dry-run fetches keys, writes nothing):
 .\.venv\Scripts\python -m tesla_sentry_ai decrypt `
   --source "<USB>:\TeslaCam\EncryptedClips\SentryClips\<one-event-folder>" `
-  --output C:\TeslaSentryDecrypted --dry-run
+  --output <staging> --dry-run
 
 # Then the whole Sentry tree. Re-runs are incremental (existing files skipped):
 .\.venv\Scripts\python -m tesla_sentry_ai decrypt `
   --source "<USB>:\TeslaCam\EncryptedClips\SentryClips" `
-  --output C:\TeslaSentryDecrypted
+  --output <staging>
 ```
 
 The staging tree mirrors the source layout and the stick is only ever read.
@@ -150,7 +150,7 @@ The staging tree mirrors the source layout and the stick is only ever read.
 
 ```powershell
 .\.venv\Scripts\python -m tesla_sentry_ai pipeline `
-  --source C:\TeslaSentryDecrypted --library C:\SentryLibrary `
+  --source <staging> --library <library> `
   --config configs\desktop-4060.yaml --workers 4
 ```
 
@@ -165,13 +165,13 @@ The staging tree mirrors the source layout and the stick is only ever read.
 - Or decrypt+ingest+analyse in one go: add `--decrypt` to `pipeline`
   (staging defaults to `<library>\decrypted_source`).
 
-Open `C:\SentryLibrary\reports\report.html` for the static ranked report, or
+Open `<library>\reports\report.html` for the static ranked report, or
 start the interactive UI (§6).
 
 ## 6. Review and label (the part that saves you hours)
 
 ```powershell
-.\.venv\Scripts\python -m tesla_sentry_ai serve --library C:\SentryLibrary --port 18765
+.\.venv\Scripts\python -m tesla_sentry_ai serve --library <library> --port 18765
 # -> http://127.0.0.1:18765/
 ```
 

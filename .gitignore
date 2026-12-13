@@ -21,8 +21,17 @@ models/*.engine
 *.db
 *.sqlite
 *.sqlite3
+*.db-journal
+*.mp4
+*.mov
+*.mkv
+*.avi
+runs/
+trash/
 
 .env
+.env.*
+!.env.example
 configs/local.yaml
 .DS_Store
 Thumbs.db

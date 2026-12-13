@@ -19,7 +19,7 @@ needed to resume without re-deriving it._
 - **Safety invariants:** original footage is never deleted/moved/modified;
   thumbstick is read-only source; footage/DBs/weights are gitignored and
   never committed; web UI binds `127.0.0.1` only.
-- **Reboot checkpoint (2026-12-12):** Option B implemented — 2026.20+
+- **Reboot checkpoint:** Option B implemented — 2026.20+
   encrypted-clip batch decrypt (`decrypt.py`, `decrypt` CLI, `--decrypt`
   on ingest/pipeline; token only from env/gitignored `.env`). 35 tests
   pass (incl. synthetic encrypted-container round-trip + mixed
@@ -74,7 +74,7 @@ no system ffmpeg needed). Optional extras: `[ml]`, `[web]`, `[dev]`.
   clips (no licence tag on HF)
 - `.venv/`, `*.db`, `yolo*.pt` (weights downloaded to repo root by Ultralytics)
 
-## Scope rule (owner instruction, 2026-12-12)
+## Scope rule (owner instruction)
 
 - **Parked Sentry footage is the scope. Driving Dashcam footage
   (`RecentClips`, 1,086 files / 42.9 GB on the real stick) is out of
@@ -86,7 +86,7 @@ no system ffmpeg needed). Optional extras: `[ml]`, `[web]`, `[dev]`.
   that one event folder (fresh token if needed), then ingest that single
   event folder (`--source <event-folder>`). Do not bulk-decrypt
   `RecentClips`/`SavedClips` for this.
-- **Retention rule (owner, 2026-12-12):** do not save footage unless it
+- **Retention rule (owner):** do not save footage unless it
   is super-interesting, genuine vandalism concern, or a guidance
   exemplar (label/score disagreement or novel subject that improves
   future detection). Everything else goes to the 30-day trash on
@@ -137,14 +137,14 @@ is edited compilations (re-encoded, merged cameras) — not pipeline input.
    soon as the copy finishes — analysis runs on the local copy):
 
    ```powershell
-   .\.venv\Scripts\python -m tesla_sentry_ai pipeline --source "<USB>:\TeslaDashcam" --library C:\SentryLibrary --config configs\laptop.yaml
+   .\.venv\Scripts\python -m tesla_sentry_ai pipeline --source "<USB>:\TeslaCam" --library <library> --config configs\laptop.yaml
    ```
 
 3. Serve the UI and label ~20 diverse real events (day/night, walkers,
    own arrivals, close loitering, background incidents, rain):
 
    ```powershell
-   .\.venv\Scripts\python -m tesla_sentry_ai serve --library C:\SentryLibrary --port 18765
+   .\.venv\Scripts\python -m tesla_sentry_ai serve --library <library> --port 18765
    ```
 
    Mark interesting/boring/unsure + notes in the UI (or CLI `feedback`).
