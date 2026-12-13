@@ -148,20 +148,27 @@ pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
 """
 
 _SYNC_JS = """
-// One player per camera; each player's segments form one timeline
-// (segment offsets are wall-clock seconds from that camera's first segment).
 const camData = JSON.parse(document.getElementById('cam-segments').textContent);
 const players = {};
+const focusWrap = document.getElementById('camwrap');
 document.querySelectorAll('video[data-cam]').forEach(el=>{
   players[el.dataset.cam] = el;
   const cd = camData[el.dataset.cam];
   el._seg = cd ? cd.segments[0] : null;
 });
-const vids = Object.values(players);
+const allVids = Object.values(players);
 const seek = document.getElementById('seek');
 const scrubbing = {v:false};
+let wantPlaying = false;
+let syncing = false;
+let lastSeekAt = 0;
 const maxTotal = Math.max(0, ...Object.values(camData).map(c=>c.total || 0));
 if(seek) seek.max = maxTotal;
+function visibleVids(){
+  if(!focusWrap || focusWrap.classList.contains('allcams')) return allVids;
+  const a = document.querySelector('.campanel.active video[data-cam]');
+  return a ? [a] : allVids;
+}
 function segAt(cam, t){
   const segs = camData[cam].segments;
   let chosen = segs[0];
@@ -176,56 +183,96 @@ function loadSeg(cam, seg, localT, play){
   const el = players[cam];
   if(!el || !seg) return;
   if(el._seg && el._seg.file_id === seg.file_id){
-    if(localT != null && Math.abs(el.currentTime - localT) > 0.35) el.currentTime = localT;
+    if(localT != null && Math.abs(el.currentTime - localT) > 0.35){ try{ el.currentTime = localT; }catch(e){} }
     if(play && el.paused) el.play().catch(()=>{});
     return;
   }
   el._seg = seg;
   el.dataset.fileId = seg.file_id;
+  el._loading = true;
   el.src = seg.url;
-  el.addEventListener('loadedmetadata', ()=>{
+  el.addEventListener('loadedmetadata', function h(){
+    el.removeEventListener('loadedmetadata', h);
+    el._loading = false;
     if(localT != null){ try{ el.currentTime = localT; }catch(e){} }
-    if(play) el.play().catch(()=>{});
-  }, {once:true});
+    if(play && wantPlaying) el.play().catch(()=>{});
+  });
 }
 function syncTo(t, play){
+  const vis = new Set(visibleVids().map(x=>x.dataset.cam));
   Object.keys(players).forEach(cam=>{
+    if(!vis.has(cam)) return;
     const seg = segAt(cam, t);
     loadSeg(cam, seg, Math.max(0, t - seg.offset), !!play);
   });
 }
-function anyPlaying(){ return vids.some(x=>!x.paused); }
-function syncPlay(){ vids.forEach(x=>{ if(x.paused) x.play().catch(()=>{}); }); }
-function syncPause(){ vids.forEach(x=>x.pause()); }
+function withSync(fn){
+  syncing = true;
+  fn();
+  clearTimeout(withSync._t);
+  withSync._t = setTimeout(()=>{ syncing = false; }, 400);
+}
+function syncPlay(){
+  wantPlaying = true;
+  withSync(()=>visibleVids().forEach(x=>{ if(x.paused) x.play().catch(()=>{}); }));
+}
+function syncPause(){
+  wantPlaying = false;
+  withSync(()=>visibleVids().forEach(x=>x.pause()));
+}
 document.getElementById('playAll').addEventListener('click', syncPlay);
 document.getElementById('pauseAll').addEventListener('click', syncPause);
-vids.forEach(v=>{
+allVids.forEach(v=>{
   const cam = v.dataset.cam;
-  v.addEventListener('play', ()=>{ vids.forEach(x=>{ if(x!==v && x.paused) x.play().catch(()=>{}); }); });
-  v.addEventListener('pause', ()=>{ vids.forEach(x=>{ if(x!==v && !x.paused) x.pause(); }); });
+  v.addEventListener('play', ()=>{
+    if(syncing) return;
+    wantPlaying = true;
+    withSync(()=>visibleVids().forEach(x=>{ if(x!==v && x.paused) x.play().catch(()=>{}); }));
+  });
+  v.addEventListener('pause', ()=>{
+    if(syncing || v.ended) return;
+    wantPlaying = false;
+    withSync(()=>visibleVids().forEach(x=>{ if(x!==v) x.pause(); }));
+  });
+  v.addEventListener('loadedmetadata', ()=>{ v._loading = false; });
   v.addEventListener('ended', ()=>{
+    if(syncing) return;
     const segs = camData[cam].segments;
     const i = segs.indexOf(v._seg);
-    if(i >= 0 && i < segs.length - 1) syncTo(segs[i+1].offset, true);
+    if(i >= 0 && i < segs.length - 1) withSync(()=>syncTo(segs[i+1].offset, wantPlaying));
   });
   v.addEventListener('timeupdate', ()=>{
-    const t = globalT(cam);
-    if(!scrubbing.v && seek && document.activeElement!==seek) seek.value = t;
-    const firstCam = Object.keys(players)[0];
-    if(firstCam && cam !== firstCam && Math.abs(t - globalT(firstCam)) > 0.6)
-      syncTo(globalT(firstCam), anyPlaying());
+    const vis = visibleVids();
+    const master = vis[0];
+    if(!master) return;
+    const mc = master.dataset.cam;
+    const mt = globalT(mc);
+    if(!scrubbing.v && seek && document.activeElement!==seek) seek.value = mt;
+    if(syncing || scrubbing.v || vis.length < 2) return;
+    if(cam !== mc && !v._loading && v.readyState >= 2 && Math.abs(globalT(cam) - mt) > 1.2)
+      withSync(()=>syncTo(mt, wantPlaying));
   });
 });
+function applySeek(){
+  const now = Date.now();
+  if(now - lastSeekAt < 150) return;
+  lastSeekAt = now;
+  withSync(()=>syncTo(parseFloat(seek.value), wantPlaying));
+}
 if(seek){
-  seek.addEventListener('pointerdown', ()=>scrubbing.v=true);
-  seek.addEventListener('pointerup', ()=>scrubbing.v=false);
-  seek.addEventListener('input', ()=>syncTo(parseFloat(seek.value), anyPlaying()));
+  seek.addEventListener('pointerdown', ()=>{ scrubbing.v = true; });
+  seek.addEventListener('pointerup', ()=>{ scrubbing.v = false; });
+  seek.addEventListener('input', ()=>{ scrubbing.v = true; applySeek(); });
+  seek.addEventListener('change', ()=>{ scrubbing.v = false; lastSeekAt = 0; applySeek(); });
 }
 document.getElementById('rate').addEventListener('change', e=>{
-  vids.forEach(x=>x.playbackRate = parseFloat(e.target.value));
+  allVids.forEach(x=>x.playbackRate = parseFloat(e.target.value));
 });
 document.querySelectorAll('[data-seg]').forEach(btn=>{
-  btn.addEventListener('click', ()=>syncTo(parseFloat(btn.dataset.offset), true));
+  btn.addEventListener('click', ()=>{
+    wantPlaying = true;
+    withSync(()=>syncTo(parseFloat(btn.dataset.offset), true));
+  });
 });
 document.querySelectorAll('input[data-cam-toggle]').forEach(cb=>{
   cb.addEventListener('change', ()=>{
@@ -234,17 +281,20 @@ document.querySelectorAll('input[data-cam-toggle]').forEach(cb=>{
     });
   });
 });
-// Focused camera view: tabs switch the visible panel; "All angles" shows every panel.
-const focusWrap = document.getElementById('camwrap');
 const focusTabs = Array.from(document.querySelectorAll('[data-focus-cam]'));
 const showAllBtn = document.getElementById('showAll');
 function setFocus(cam){
+  const cur = document.querySelector('.campanel.active video[data-cam]');
+  const t = cur ? globalT(cur.dataset.cam) : 0;
+  const wasPlaying = wantPlaying;
   document.querySelectorAll('.campanel').forEach(p=>p.classList.toggle('active', p.dataset.camPanel===cam));
   focusTabs.forEach(b=>{
     const on = b.dataset.focusCam===cam;
     b.classList.toggle('active', on);
     b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
+  if(focusWrap && !focusWrap.classList.contains('allcams'))
+    withSync(()=>syncTo(t, wasPlaying));
 }
 focusTabs.forEach(b=>b.addEventListener('click', ()=>{
   if(focusWrap) focusWrap.classList.remove('allcams');
@@ -255,7 +305,9 @@ if(showAllBtn && focusWrap) showAllBtn.addEventListener('click', ()=>{
   const on = focusWrap.classList.toggle('allcams');
   showAllBtn.textContent = on ? 'Focus best camera' : 'All angles';
   showAllBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  if(on){ const cur = document.querySelector('.campanel.active video[data-cam]'); withSync(()=>syncTo(cur ? globalT(cur.dataset.cam) : 0, wantPlaying)); }
 });
+
 """
 
 
