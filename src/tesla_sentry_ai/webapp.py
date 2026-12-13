@@ -131,6 +131,8 @@ button:hover{background:#262b31;transform:translateY(-1px)}
 button:active{transform:translateY(0) scale(.98)}
 input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--amber)}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px 18px;margin:14px 0}
+.sheetsdetails summary{cursor:pointer;font-weight:600}
+.sheetsdetails summary h2{display:inline}
 .campanel{margin:0}
 .segbar{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .segbar button{font-size:12px;font-variant-numeric:tabular-nums;padding:4px 10px}
@@ -1018,8 +1020,11 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <div class="tablewrap"><table><tr><th>Camera</th><th>Samples</th><th>Mean Δ</th><th>Peak Δ</th><th>Active</th><th>Max % changed</th></tr>{rows}</table></div>
   </aside>
 </div>
-<h2 style="margin:22px 0 10px">Contact sheets</h2>
-<div class="grid sheets">{sheets if sheets else '<p>None (run analyse first).</p>'}</div>
+<details class="panel sheetsdetails">
+  <summary><h2 style="display:inline">Contact sheets</h2>
+    <span class="sub">overview map — expand only if needed</span></summary>
+  <div class="grid sheets" style="margin-top:12px">{sheets if sheets else '<p>None (run analyse first).</p>'}</div>
+</details>
 <script id="cam-segments" type="application/json">{json.dumps(cam_data).replace("</", "<\\/")}</script>
 <script>{_SYNC_JS}</script>
 """
