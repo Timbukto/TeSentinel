@@ -117,6 +117,12 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .concern-none{background:#374151;color:#d1d5db}.concern-low{background:#334155;color:#bfdbfe}
 .concern-medium{background:#854d0e;color:#fff}.concern-high{background:#b91c1c;color:#fff}
 .guidance{background:#2a2113;color:#f5c66b;border:1px solid #7a5a1e}
+.erratic{background:#7f1d1d;color:#fecaca;border:1px solid #b91c1c}
+.segbar button.erraticseg{border-color:#b91c1c;background:#2a1215}
+.moments button.erraticbtn{border-color:#b91c1c;background:#2a1215}
+#camwrap.erratic-only .moments button:not(.erraticbtn){display:none}
+#camwrap.erratic-only .segbar button:not(.erraticseg){opacity:.45}
+#erraticToggle.active{border-color:var(--amber);color:var(--amber)}
 .reanalysed{background:#134e4a;color:#99f6e4}
 .dangerbtn{border-color:#7a2b2b;background:#2a1517}
 .dangerbtn:hover{background:#3a1a1d}
@@ -277,6 +283,13 @@ if(showAllBtn && focusWrap) showAllBtn.addEventListener('click', ()=>{
     const cur = document.querySelector('.campanel.active video[data-cam]');
     syncTo(cur ? (cur.currentTime || 0) : 0, wantPlaying);
   }
+});
+const erraticBtn = document.getElementById('erraticToggle');
+if(erraticBtn && focusWrap) erraticBtn.addEventListener('click', ()=>{
+  const on = focusWrap.classList.toggle('erratic-only');
+  erraticBtn.classList.toggle('active', on);
+  erraticBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  erraticBtn.blur();
 });
 
 """
@@ -774,11 +787,26 @@ def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str
         if score < 1:
             continue
         if windows and t - windows[-1]["t1"] <= 8:
-            windows[-1]["t1"] = t
-            windows[-1]["peak_pct"] = max(windows[-1]["peak_pct"], pct)
-            windows[-1]["score"] = max(windows[-1]["score"], round(score, 2))
+            w = windows[-1]
+            w["t1"] = t
+            w["peak_pct"] = max(w["peak_pct"], pct)
+            w["score"] = max(w["score"], round(score, 2))
+            w["max_person_area"] = max(w["max_person_area"], person_area)
+            if person_area > 0:
+                w["person_bins"] += 1
         else:
-            windows.append({"t0": t, "t1": t, "peak_pct": pct, "score": round(score, 2)})
+            windows.append({
+                "t0": t, "t1": t, "peak_pct": pct, "score": round(score, 2),
+                "max_person_area": person_area,
+                "person_bins": 1 if person_area > 0 else 0,
+            })
+    for w in windows:
+        # Erratic = violent change, or a close person lingering (busy-lot
+        # brief passers-by are routine moments, not erratic ones).
+        w["erratic"] = bool(
+            w["peak_pct"] >= 85
+            or (w["max_person_area"] >= 0.25 and w["person_bins"] >= 5)
+        )
     windows.sort(key=lambda w: w["score"], reverse=True)
     return sorted(windows[:limit], key=lambda w: w["t0"])
 
@@ -911,7 +939,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         return {"counts_by_tier": counts, "events": [_public_event(e) for e in events]}
 
     @app.get("/", response_class=HTMLResponse)
-    def index(tier: str = Query(default=""), q: str = Query(default="")):
+    def index(tier: str = Query(default=""), q: str = Query(default=""),
+              erratic: str = Query(default="")):
         events = lib.load_all()
         counts: dict[str, int] = {}
         for e in events:
@@ -922,6 +951,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         if q:
             needle = q.lower()
             filtered = [e for e in filtered if needle in e["name"].lower()]
+        if erratic == "1":
+            filtered = [e for e in filtered if _is_erratic(e)]
 
         opts = "".join(
             f'<option value="{html.escape(t)}"{" selected" if tier == t else ""}>'
@@ -947,6 +978,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                        f'title="{html.escape("; ".join(_greasons))}">Guidance exemplar</span>')
             if _is_reanalysed(e) and not _migration_complete(events):
                 fb += '<span class="badge reanalysed">Re-analysed</span>'
+            if _is_erratic(e):
+                fb += '<span class="badge erratic">Erratic</span>'
             thumb_cam = _thumb_cam(e)
             zoom_attr = ""
             if thumb_cam:
@@ -999,6 +1032,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <a class="stat" href="/?tier=likely_boring">Likely boring <b>{counts.get('likely_boring', 0)}</b></a>
     <a class="stat" href="/?tier=unanalysed">Not analysed <b>{counts.get('unanalysed', 0)}</b></a>
     {reanalysed_stat_html}
+    <a class="stat" href="/?erratic=1">Erratic only <b>{sum(1 for e in events if _is_erratic(e))}</b></a>
   </div>
   <p class="sub">Ranking suggestion only — original footage is never deleted by this tool.
   Work the REVIEW tier first; label events interesting / boring / unsure as you go.</p>
@@ -1119,6 +1153,9 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 if any(w["t0"] < seg["offset"] + seg["duration"] and w["t1"] >= seg["offset"]
                        for w in _windows):
                     classes.append("momentseg")
+                if any(w.get("erratic") and w["t0"] < seg["offset"] + seg["duration"]
+                       and w["t1"] >= seg["offset"] for w in _windows):
+                    classes.append("erraticseg")
                 return classes
 
             def _seg_title(seg: dict) -> str:
@@ -1148,8 +1185,9 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             moments_html = ""
             if _windows:
                 _mbtns = "".join(
-                    f'<button type="button" data-seg data-cam="{html.escape(cam)}" '
-                    f'data-offset="{w["t0"]}" title="peak frame change {w["peak_pct"]:.0f}%">'
+                    f'<button type="button"{(" class=\"erraticbtn\"") if w.get("erratic") else ""} data-seg data-cam="{html.escape(cam)}" '
+                    f'data-offset="{w["t0"]}" title="peak frame change {w["peak_pct"]:.0f}%'
+                    f'{" — ERRATIC" if w.get("erratic") else ""}">'
                     f'{_fmt12(base + timedelta(seconds=w["t0"])) if base else f"{w["t0"] // 60}:{w["t0"] % 60:02d}"}</button>'
                     for w in _windows
                 )
@@ -1285,6 +1323,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <p class="eyebrow">Sentry event</p>
   <div class="titlerow">{_badge(event["tier"])}
     {'<span class="badge reanalysed">Re-analysed</span>' if _is_reanalysed(event) and not _migration_done else ''}
+    {'<span class="badge erratic">Erratic</span>' if _is_erratic(event) else ''}
     <h1>#{event['id']} {html.escape(event['name'])}</h1>
   </div>
   {_evt_time_html}
@@ -1308,6 +1347,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         <button data-rate="2">2×</button>
         <button data-rate="4">4×</button>
       </span>
+      <button id="erraticToggle" type="button" aria-pressed="false">Erratic moments only</button>
     </div>
     <div id="camwrap" class="focuswrap">{''.join(videos) if videos else '<p>No video files recorded for this event.</p>'}</div>
     <p class="hint">One angle at a time, full width — the timeline is the whole event for this angle,

@@ -239,6 +239,32 @@ class TestWebUi(unittest.TestCase):
                              "longest_streak_samples": 2}})
             self.assertFalse(_is_erratic(busy))
 
+    def test_erratic_filter_and_badge(self):
+        sheet = self.library / "analysis" / f"event-{self.event_id}" / "contact_front.jpg"
+        with db.connect(db.default_db_path(self.library)) as conn:
+            db.init_db(conn)
+            db.upsert_analysis(conn, self.event_id, {
+                "score": 82.0, "tier": "review",
+                "reasons": ["Sustained motion in front camera"],
+                "metrics": {
+                    "cameras": {"front": {"samples": 30, "mean_diff": 4.2,
+                                          "peak_diff": 21.0, "active_ratio": 0.8,
+                                          "max_pct_changed": 45.0}},
+                    "detector": {"longest_streak_samples": 30,
+                                 "max_area_fraction": 0.5,
+                                 "samples_with_person": 40, "total_samples": 100,
+                                 "counts_by_label": {"person": 40}},
+                    "contact_sheets": {"front": str(sheet)},
+                },
+                "vlm": None, "status": "ok", "error": None,
+            })
+        r = self.client.get("/?erratic=1")
+        self.assertIn("2026-01-01_10-00-00", r.text)
+        self.assertIn(">Erratic<", r.text)
+        d = self.client.get(f"/events/{self.event_id}")
+        self.assertIn('id="erraticToggle"', d.text)
+        self.assertIn(">Erratic<", d.text)
+
     def test_static_and_peak_helpers(self):
         from tesla_sentry_ai.webapp import (
             _best_tile_index,
@@ -328,6 +354,17 @@ class TestWebUi(unittest.TestCase):
         dets = [[5, 0.20, 0.30], [90, 0.01, 0.02]]  # bland small person at t=90: ignored
         windows = _peak_windows(series, dets)
         self.assertEqual([w["t0"] for w in windows], [5, 30])
+
+        ew = _peak_windows(
+            [[10, 1, 90], [20, 2, 10], [21, 2, 10], [22, 2, 10],
+             [23, 2, 10], [24, 2, 10], [40, 2, 30]],
+            [[20, 0.3, 0.3], [21, 0.3, 0.3], [22, 0.3, 0.3],
+             [23, 0.3, 0.3], [24, 0.3, 0.3]],
+        )
+        flags = {w["t0"]: w["erratic"] for w in ew}
+        self.assertTrue(flags[10])   # violent frame change
+        self.assertTrue(flags[20])   # close person lingering 5 bins
+        self.assertFalse(flags[40])  # ordinary motion moment
 
         person_reasons = _camera_person_reasons({"detections": {
             "back": [[0, 0.0, 0.0], [1, 0.20, 0.20], [2, 0.10, 0.10], [3, 0.0, 0.0]],
