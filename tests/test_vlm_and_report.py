@@ -4,10 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tesla_sentry_ai import db
-from tesla_sentry_ai.ingest import ingest
-from tesla_sentry_ai.report import generate
-from tesla_sentry_ai.vlm import NullBackend, OllamaBackend, VlmError
+from tesentinel import db
+from tesentinel.ingest import ingest
+from tesentinel.report import generate
+from tesentinel.vlm import NullBackend, OllamaBackend, VlmError
 
 
 class TestVlm(unittest.TestCase):

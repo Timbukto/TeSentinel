@@ -6,7 +6,7 @@ needed to resume without re-deriving it._
 
 ## TL;DR
 
-- **Repo:** https://github.com/Timbukto/Tesla_Sentry_AI (public, MIT, branch `main`)
+- **Repo:** https://github.com/Timbukto/TeSentinel (public, MIT, branch `main`)
 - **Head commit:** `a13c325` (Add MIT LICENSE). History (newest→oldest):
   `a13c325` LICENSE · `b9196b5` HF smoke test · `4af86ec` web UI ·
   `9507cfb` public-sample compat · `d3acd90` MVP pipeline.
@@ -36,8 +36,8 @@ needed to resume without re-deriving it._
 
 | Piece | Where | Notes |
 |---|---|---|
-| Ingest | `src/tesla_sentry_ai/ingest.py` | Finds event folders (prefers `SentryClips` over `RecentClips` driving footage; also searches `EncryptedClips[/SentryClips]` for 2026.20+ drives), copies new events only, SQLite fingerprint dedupe, idempotent |
-| Decrypt | `src/tesla_sentry_ai/decrypt.py`, `decrypt` CLI / `--decrypt` on ingest+pipeline | Batch-decrypts Tesla 2026.20+ encrypted clip containers locally (keys from `dashcam.tesla.com/api/1/decrypt/batch`); token only from env/gitignored `.env` (see `.env.example`); source read-only, output is a separate staging tree. `event.json`/`thumb.png` use an in-car `_CONSOLE` key — not decryptable off-car, not staged |
+| Ingest | `src/tesentinel/ingest.py` | Finds event folders (prefers `SentryClips` over `RecentClips` driving footage; also searches `EncryptedClips[/SentryClips]` for 2026.20+ drives), copies new events only, SQLite fingerprint dedupe, idempotent |
+| Decrypt | `src/tesentinel/decrypt.py`, `decrypt` CLI / `--decrypt` on ingest+pipeline | Batch-decrypts Tesla 2026.20+ encrypted clip containers locally (keys from `dashcam.tesla.com/api/1/decrypt/batch`); token only from env/gitignored `.env` (see `.env.example`); source read-only, output is a separate staging tree. `event.json`/`thumb.png` use an in-car `_CONSOLE` key — not decryptable off-car, not staged |
 | Analyse | `analyze.py`, `media.py` | Sequential decode (~5fps motion), sampled contact sheets, motion scoring; optional YOLO detector (person/vehicle features + boost), optional VLM backend (Ollama, off by default). Parallel across events via `analysis.workers`/`--workers` (worker processes decode+detect, parent owns DB writes; desktop profile = 4) |
 | Report | `report.py` | Ranked `report.html` + `summary.json` + `review.md`; REVIEW→BRIEF LOOK→LIKELY BORING (collapsed) |
 | Web UI | `webapp.py`, CLI `serve` | FastAPI, localhost only: queue+filters, synced multi-cam playback (play/pause/seek/speed/camera toggles), contact sheets, metrics, feedback POST → same DB as CLI |
@@ -137,14 +137,14 @@ is edited compilations (re-encoded, merged cameras) — not pipeline input.
    soon as the copy finishes — analysis runs on the local copy):
 
    ```powershell
-   .\.venv\Scripts\python -m tesla_sentry_ai pipeline --source "<USB>:\TeslaCam" --library <library> --config configs\laptop.yaml
+   .\.venv\Scripts\python -m tesentinel pipeline --source "<USB>:\TeslaCam" --library <library> --config configs\laptop.yaml
    ```
 
 3. Serve the UI and label ~20 diverse real events (day/night, walkers,
    own arrivals, close loitering, background incidents, rain):
 
    ```powershell
-   .\.venv\Scripts\python -m tesla_sentry_ai serve --library <library> --port 18765
+   .\.venv\Scripts\python -m tesentinel serve --library <library> --port 18765
    ```
 
    Mark interesting/boring/unsure + notes in the UI (or CLI `feedback`).

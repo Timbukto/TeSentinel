@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tesla_sentry_ai.config import load_config
+from tesentinel.config import load_config
 
 
 class TestConfig(unittest.TestCase):

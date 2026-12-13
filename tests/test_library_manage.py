@@ -5,8 +5,8 @@ import time
 import unittest
 from pathlib import Path
 
-from tesla_sentry_ai import db, library_manage
-from tesla_sentry_ai.ingest import ingest
+from tesentinel import db, library_manage
+from tesentinel.ingest import ingest
 
 
 class TestLibraryManage(unittest.TestCase):

@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tesla_sentry_ai import db
-from tesla_sentry_ai.ingest import camera_for_file, discover_events, ingest
+from tesentinel import db
+from tesentinel.ingest import camera_for_file, discover_events, ingest
 
 
 def _make_event(root: Path, name: str, cameras=("front", "left_repeater")) -> Path:

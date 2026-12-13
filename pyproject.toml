@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tesla-sentry-ai"
+name = "tesentinel"
 version = "0.1.0"
-description = "Offline triage that ranks Tesla Sentry clips by how interesting they look, so you only review the ones that matter."
+description = "Local review queue that ranks Tesla Sentry Mode clips by interest and concern, so owners only review the ones that matter."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -22,7 +22,7 @@ decrypt = ["pycryptodome>=3.20", "requests>=2.32"]
 dev = ["pytest>=8", "httpx>=0.27", "pycryptodome>=3.20"]
 
 [project.scripts]
-tesla-sentry-ai = "tesla_sentry_ai.cli:main"
+tesentinel = "tesentinel.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

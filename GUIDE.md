@@ -1,4 +1,4 @@
-# Tesla Sentry AI — User Guide
+# TeSentinel — User Guide
 
 A local tool that turns the pile of Sentry/Dashcam clips on your Tesla USB stick
 into a short, ranked review queue — so you only watch what matters.
@@ -16,6 +16,10 @@ into a short, ranked review queue — so you only watch what matters.
 Everything runs locally. Footage, labels and the database never leave your
 machine; the web UI binds to `127.0.0.1` only.
 
+TeSentinel is an unofficial community project — not affiliated with or
+endorsed by Tesla, Inc. "Tesla" and "Sentry Mode" are trademarks of Tesla,
+Inc.; they are used here only to describe the footage this tool works with.
+
 ---
 
 ## Why not just use Tesla's viewer?
@@ -28,7 +32,7 @@ bumper, a door swinging in) usually happen minutes before or after the
 trigger, in one specific angle, and the native viewer makes you hunt for
 them by scrubbing six angles at 1×.
 
-|  | Tesla in-car / app viewer | Tesla Sentry AI |
+|  | Tesla in-car / app viewer | TeSentinel |
 |---|---|---|
 | Starting point | Trigger timestamp, one event at a time | Ranked queue across all events, best frame first |
 | Finding action | Manual scrubbing, all angles | Automatic per-camera moments scan (motion peaks, close/dwelling people) with jump buttons |
@@ -55,8 +59,8 @@ moment is buried in an otherwise boring bundle.
 
 ```powershell
 # Windows (PowerShell) — macOS/Linux: same module commands, adjust venv paths
-git clone https://github.com/Timbukto/Tesla_Sentry_AI.git
-cd Tesla_Sentry_AI
+git clone https://github.com/Timbukto/TeSentinel.git
+cd TeSentinel
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e ".[decrypt,web]"
 # Detector on GPU (optional): add the ml extra, then verify CUDA below
@@ -72,7 +76,7 @@ python -m venv .venv
 Sanity-check the machine and recommended profile:
 
 ```powershell
-.\.venv\Scripts\python -m tesla_sentry_ai doctor --config configs\desktop-4060.yaml
+.\.venv\Scripts\python -m tesentinel doctor --config configs\desktop-4060.yaml
 ```
 
 ## 2. Get the footage off the car
@@ -134,12 +138,12 @@ never decrypted or imported. Scope the decrypt to Sentry events:
 
 ```powershell
 # Validate first on ONE event folder (dry-run fetches keys, writes nothing):
-.\.venv\Scripts\python -m tesla_sentry_ai decrypt `
+.\.venv\Scripts\python -m tesentinel decrypt `
   --source "<USB>:\TeslaCam\EncryptedClips\SentryClips\<one-event-folder>" `
   --output <staging> --dry-run
 
 # Then the whole Sentry tree. Re-runs are incremental (existing files skipped):
-.\.venv\Scripts\python -m tesla_sentry_ai decrypt `
+.\.venv\Scripts\python -m tesentinel decrypt `
   --source "<USB>:\TeslaCam\EncryptedClips\SentryClips" `
   --output <staging>
 ```
@@ -149,7 +153,7 @@ The staging tree mirrors the source layout and the stick is only ever read.
 ## 5. Ingest, analyse, report
 
 ```powershell
-.\.venv\Scripts\python -m tesla_sentry_ai pipeline `
+.\.venv\Scripts\python -m tesentinel pipeline `
   --source <staging> --library <library> `
   --config configs\desktop-4060.yaml --workers 4
 ```
@@ -171,7 +175,7 @@ start the interactive UI (§6).
 ## 6. Review and label (the part that saves you hours)
 
 ```powershell
-.\.venv\Scripts\python -m tesla_sentry_ai serve --library <library> --port 18765
+.\.venv\Scripts\python -m tesentinel serve --library <library> --port 18765
 # -> http://127.0.0.1:18765/
 ```
 

@@ -173,7 +173,7 @@ def cmd_serve(args) -> int:
     from .webapp import create_app
 
     app = create_app(Path(args.library), args.db)
-    print(f"Tesla Sentry AI review UI: http://{args.host}:{args.port}/  (library: {args.library})")
+    print(f"TeSentinel review UI: http://{args.host}:{args.port}/  (library: {args.library})")
     print("Local only by default - press Ctrl+C to stop.")
     uvicorn.run(app, host=args.host, port=args.port)
     return 0
@@ -223,8 +223,8 @@ def cmd_purge_trash(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="tesla-sentry-ai", description=__doc__)
-    p.add_argument("--version", action="version", version=f"tesla-sentry-ai {__version__}")
+    p = argparse.ArgumentParser(prog="tesentinel", description=__doc__)
+    p.add_argument("--version", action="version", version=f"tesentinel {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
     d = sub.add_parser("doctor", help="check this machine (Python, deps, GPU) and recommend a profile")

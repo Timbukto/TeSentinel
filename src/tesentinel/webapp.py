@@ -1044,7 +1044,7 @@ def _public_event(e: dict[str, Any]) -> dict[str, Any]:
 
 def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAPI:
     lib = Library(library, db_path)
-    app = FastAPI(title="Tesla Sentry AI", version=__version__)
+    app = FastAPI(title="TeSentinel", version=__version__)
     app.state.library = lib
 
     @app.get("/favicon.svg")
@@ -1163,7 +1163,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         )
         body = f"""
 <header class="head">
-  <p class="eyebrow">Tesla Sentry AI · Local review</p>
+  <p class="eyebrow">TeSentinel · Local review</p>
   <h1>Tesla Sentry review queue</h1>
   {bulk_html}
   <div class="stats">
@@ -1186,7 +1186,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <button type="submit">Filter events</button>
   <a href="/">Reset</a>
 </form>
-{''.join(cards) if cards else '<p>No events match. Run the pipeline first (tesla-sentry-ai pipeline …).</p>'}
+{''.join(cards) if cards else '<p>No events match. Run the pipeline first (tesentinel pipeline …).</p>'}
 """
         return _page("Tesla Sentry review queue", body)
 
@@ -1203,7 +1203,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <h1>#{event['id']} {html.escape(event['name'])}</h1>
   <p class="sub">Footage moved to trash on {html.escape(str(event["removed_at"]))} (score
   {html.escape(str(event["score"]))}, labels and scores retained in the library record).
-  Trash is purged after 30 days via <code>tesla-sentry-ai purge-trash</code>.</p>
+  Trash is purged after 30 days via <code>tesentinel purge-trash</code>.</p>
   <form method="post" action="/events/{event_id}/restore">
     <button type="submit">Restore footage</button>
   </form>

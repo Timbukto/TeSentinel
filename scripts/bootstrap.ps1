@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Bootstrap Tesla Sentry AI on a fresh Windows machine (laptop or the 4060 desktop).
+  Bootstrap TeSentinel on a fresh Windows machine (laptop or the 4060 desktop).
 .PARAMETER WithML
   Also install the optional ML extras (Ultralytics/PyTorch) — use on the desktop.
 .PARAMETER WithWeb
@@ -38,10 +38,10 @@ if ($extras.Count -gt 0) {
 }
 
 Write-Host "`nRunning doctor ..."
-& $py -m tesla_sentry_ai doctor
+& $py -m tesentinel doctor
 
 Write-Host "`nDone. Next steps:"
 Write-Host "  1) Copy configs\desktop-4060.yaml to configs\local.yaml and tweak paths (desktop), or use configs\laptop.yaml (dev)."
-Write-Host "  2) Try the synthetic demo:  $py -m tesla_sentry_ai demo --library demo_output"
-Write-Host "  3) With the real thumbstick:  $py -m tesla_sentry_ai pipeline --source <USB>:\TeslaDashcam --library <library> --config configs\desktop-4060.yaml"
-Write-Host "  4) Web review UI (needs -WithWeb):  $py -m tesla_sentry_ai serve --library <library>"
+Write-Host "  2) Try the synthetic demo:  $py -m tesentinel demo --library demo_output"
+Write-Host "  3) With the real thumbstick:  $py -m tesentinel pipeline --source <USB>:\TeslaDashcam --library <library> --config configs\desktop-4060.yaml"
+Write-Host "  4) Web review UI (needs -WithWeb):  $py -m tesentinel serve --library <library>"

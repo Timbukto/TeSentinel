@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tesla_sentry_ai import decrypt as dec
-from tesla_sentry_ai.ingest import discover_events
+from tesentinel import decrypt as dec
+from tesentinel.ingest import discover_events
 
 KEY = bytes(range(16))
 MAGIC_XOR = 0x3C81B7F5

@@ -1,12 +1,16 @@
-# Tesla Sentry AI
+# TeSentinel
 
-<img src="assets/logo/logo.svg" width="84" alt="Tesla Sentry AI placeholder logo: amber shield with a T and moment dot">
+<img src="assets/logo/logo.svg" width="84" alt="TeSentinel placeholder logo: amber shield with a T and moment dot">
 
-Offline triage for Tesla Sentry/Dashcam clips pulled from the car's USB thumbstick.
-Instead of reviewing every clip of someone opening a neighbouring car door or
-walking past, this tool ranks events by how interesting they look and shows you
-a short review queue first — with reasons. **It never deletes or modifies your
-original footage.**
+A local review queue for Tesla Sentry/Dashcam clips pulled from the car's USB
+thumbstick. Instead of reviewing every clip of someone opening a neighbouring
+car door or walking past, this tool ranks events by how interesting they look
+and shows you a short review queue first — with reasons. **It never deletes or
+modifies your original footage.**
+
+> Unofficial community project — not affiliated with or endorsed by Tesla, Inc.
+> "Tesla" and "Sentry Mode" are trademarks of Tesla, Inc.; they are used here
+> only to describe the footage this tool works with.
 
 ## Why you'll actually review your Sentry footage now
 
@@ -72,28 +76,28 @@ review, label and retention, step by step.
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e .
-.\.venv\Scripts\python -m tesla_sentry_ai demo --library demo_output
+.\.venv\Scripts\python -m tesentinel demo --library demo_output
 ```
 
 `demo` generates synthetic Sentry-style events (boring walk-by, close loiter,
 sudden background burst), runs the full pipeline, and writes
 `demo_output/reports/report.html`. Serve it with
-`python -m tesla_sentry_ai serve --library demo_output --port 18765`.
+`python -m tesentinel serve --library demo_output --port 18765`.
 
 ## Real footage in 3 commands
 
 ```powershell
 # 1. Decrypt 2026.20+ clips first if needed (Guide §4) — plain clips skip this.
-.\.venv\Scripts\python -m tesla_sentry_ai decrypt `
+.\.venv\Scripts\python -m tesentinel decrypt `
     --source "<USB>:\TeslaCam\EncryptedClips\SentryClips" --output <staging>
 
 # 2. Ingest + analyse + report (idempotent: re-runs only process new events)
-.\.venv\Scripts\python -m tesla_sentry_ai pipeline `
+.\.venv\Scripts\python -m tesentinel pipeline `
     --source <staging> --library <library> `
     --config configs\desktop-4060.yaml --workers 4
 
 # 3. Review labour in the browser
-.\.venv\Scripts\python -m tesla_sentry_ai serve --library <library> --port 18765
+.\.venv\Scripts\python -m tesentinel serve --library <library> --port 18765
 # -> http://127.0.0.1:18765/
 ```
 

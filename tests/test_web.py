@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tesla_sentry_ai import db
-from tesla_sentry_ai.ingest import ingest
+from tesentinel import db
+from tesentinel.ingest import ingest
 
 WEB_AVAILABLE = importlib.util.find_spec("fastapi") is not None
 
@@ -16,7 +16,7 @@ class TestWebUi(unittest.TestCase):
     def setUp(self):
         from fastapi.testclient import TestClient
 
-        from tesla_sentry_ai.webapp import create_app
+        from tesentinel.webapp import create_app
 
         self.td = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.td, ignore_errors=True)
@@ -235,7 +235,7 @@ class TestWebUi(unittest.TestCase):
     def test_similar_spot_helpers(self):
         from PIL import Image
 
-        from tesla_sentry_ai.webapp import (
+        from tesentinel.webapp import (
             _eligible_similar,
             _is_erratic,
             _is_sustained,
@@ -318,7 +318,7 @@ class TestWebUi(unittest.TestCase):
         self.assertIn(">Sustained presence<", d.text)
 
     def test_static_and_peak_helpers(self):
-        from tesla_sentry_ai.webapp import (
+        from tesentinel.webapp import (
             _best_tile_index,
             _bulk_eligible,
             _sheet_tile_height,

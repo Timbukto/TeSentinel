@@ -111,7 +111,7 @@ def run_checks(config: dict | None = None) -> dict[str, Any]:
 
 
 def format_report(report: dict[str, Any]) -> str:
-    lines = [f"Tesla Sentry AI doctor (v{report['version']})", ""]
+    lines = [f"TeSentinel doctor (v{report['version']})", ""]
     for c in report["checks"]:
         marker = {"pass": "OK  ", "warn": "WARN", "fail": "FAIL"}[c["status"]]
         lines.append(f"[{marker}] {c['name']}: {c['detail']}")
@@ -126,7 +126,7 @@ def format_report(report: dict[str, Any]) -> str:
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
-    p = argparse.ArgumentParser(prog="tesla-sentry-ai doctor")
+    p = argparse.ArgumentParser(prog="tesentinel doctor")
     p.add_argument("--config", default=None)
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)

@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tesla_sentry_ai import db
-from tesla_sentry_ai.analyze import (
+from tesentinel import db
+from tesentinel.analyze import (
     analyze_library,
     build_reasons,
     camera_motion_score,
@@ -13,8 +13,8 @@ from tesla_sentry_ai.analyze import (
     summarize_camera,
     tier_for_score,
 )
-from tesla_sentry_ai.config import load_config
-from tesla_sentry_ai.ingest import ingest
+from tesentinel.config import load_config
+from tesentinel.ingest import ingest
 
 
 def _samples(diffs):
