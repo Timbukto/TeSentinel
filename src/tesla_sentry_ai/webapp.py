@@ -726,15 +726,15 @@ def _similar_events(events: list[dict[str, Any]], anchor: dict[str, Any],
 
 
 def _is_erratic(e: dict[str, Any]) -> bool:
-    """Erratic/contact-like activity guard: close person, long dwell, or a
-    violent frame change in any camera. Such events always stay for review."""
+    """Erratic-activity guard for same-spot bulk labelling: a *sustained*
+    person presence (longest run >=25 sampled frames ~25s) or a violent
+    frame change (>=85% of frame). Brief close passers-by are routine in
+    busy lots and do not protect an event from bulk labelling."""
     det = (e.get("metrics") or {}).get("detector") or {}
-    if float(det.get("max_area_fraction") or 0) >= 0.25:
-        return True
-    if int(det.get("longest_streak_samples") or 0) >= 10:
+    if int(det.get("longest_streak_samples") or 0) >= 25:
         return True
     for cam_metrics in ((e.get("metrics") or {}).get("cameras") or {}).values():
-        if float(cam_metrics.get("max_pct_changed") or 0) >= 60:
+        if float(cam_metrics.get("max_pct_changed") or 0) >= 85:
             return True
     return False
 

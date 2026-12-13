@@ -224,13 +224,20 @@ class TestWebUi(unittest.TestCase):
             anchor = ev_full(1, s1)
             cand = ev_full(2, s2)
             erratic = ev_full(3, s2, metrics={
-                "cameras": {"front": {"peak_diff": 20, "max_pct_changed": 80}},
-                "detector": {"max_area_fraction": 0.5}})
+                "cameras": {"front": {"peak_diff": 20, "max_pct_changed": 40}},
+                "detector": {"max_area_fraction": 0.5,
+                             "longest_streak_samples": 87}})
             labelled = ev_full(4, s2, label="interesting")
             eligible = _eligible_similar(anchor, [anchor, cand, erratic, labelled], root)
             self.assertEqual([e["id"] for _d, e in eligible], [2])
             self.assertTrue(_is_erratic(erratic))
             self.assertFalse(_is_erratic(cand))
+            # Brief close passers-by in a busy lot are routine, not erratic.
+            busy = ev_full(5, s2, metrics={
+                "cameras": {"front": {"peak_diff": 20, "max_pct_changed": 70}},
+                "detector": {"max_area_fraction": 0.9,
+                             "longest_streak_samples": 2}})
+            self.assertFalse(_is_erratic(busy))
 
     def test_static_and_peak_helpers(self):
         from tesla_sentry_ai.webapp import (
