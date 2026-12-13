@@ -103,6 +103,9 @@ h3{font-size:15px}
 .brandrow{display:flex;align-items:center;gap:14px}
 .brandlogo{width:44px;height:44px;flex:none}
 .brandrow h1{margin:2px 0 0}
+.facelink{margin-left:auto}
+.person-details-form{display:flex;gap:14px 16px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.person-details-form label{display:inline-flex;gap:6px;align-items:center}
 .nextbtn{display:inline-block;padding:10px 14px;border:1px solid var(--amber);border-radius:6px;color:var(--ink);text-decoration:none;font-weight:700;background:var(--panel2)}
 .nextbtn:hover{background:#2a2113}
 .bulkrow{margin:14px 0 0}
@@ -396,21 +399,10 @@ document.querySelectorAll('[data-zoom-src]').forEach(el=>{
 # working through a grid of cards. Falls back to a normal form submit
 # (redirect back to the same card's anchor) when fetch fails / JS is off.
 _FACE_TAG_JS = """
-function _birthRevert(form,msg){
-  const m=form.querySelector('input[name="birth_year_month"]');
-  const cb=form.querySelector('input[name="adult_consent"]');
-  if(m) m.value=form.dataset.savedMonth||'';
-  if(cb) cb.checked=form.dataset.savedChecked==='1';
-  const s=form.querySelector('.birthsaved');
-  if(s) s.textContent=msg;
-}
 document.querySelectorAll('.facecard form').forEach(form=>{
   form.addEventListener('submit', async ev=>{
     ev.preventDefault();
     const card=form.closest('.facecard');
-    const isBirth=form.classList.contains('birthmonth-form');
-    if(isBirth && form.dataset.saving){ form.dataset.pending='1'; return; }
-    if(isBirth){ form.dataset.saving='1'; const s0=form.querySelector('.birthsaved'); if(s0) s0.textContent='Saving…'; }
     try{
       // FormData needs the submitter, or the clicked button's name/value
       // (person=you/not_us/...) is missing and the tag would be cleared.
@@ -419,29 +411,12 @@ document.querySelectorAll('.facecard form').forEach(form=>{
       const data=ev.submitter?new FormData(form, ev.submitter):new FormData(form);
       if(ev.submitter && ev.submitter.value!==undefined) data.set('person', ev.submitter.value);
       const r=await fetch(form.getAttribute('action'),{method:'POST',body:data,headers:{'Accept':'application/json'}});
-      if(!r.ok){
-        if(isBirth){
-          let detail='save failed ('+r.status+')';
-          try{ const e=await r.json(); if(e&&e.detail) detail=String(e.detail); }catch(_){}
-          _birthRevert(form,'Not saved: '+detail);
-          return;
-        }
-        throw new Error('tag failed: '+r.status);
-      }
+      if(!r.ok) throw new Error('tag failed: '+r.status);
       const d=await r.json();
       card.dataset.person=d.person||'';
       const badge=card.querySelector('.facebadge');
       if(badge){ badge.textContent=d.label||'Untagged'; badge.className='badge facebadge '+(d.person?'fb-interesting':'fb-unsure'); }
-      const bf=card.querySelector('.birthmonth-form');
-      if(bf) bf.style.display=(d.person && d.person!=='not_us')?'':'none';
-      if(isBirth){
-        const m=form.querySelector('input[name="birth_year_month"]');
-        const cb=form.querySelector('input[name="adult_consent"]');
-        if(m) form.dataset.savedMonth=m.value;
-        if(cb) form.dataset.savedChecked=cb.checked?'1':'0';
-        const s=form.querySelector('.birthsaved');
-        if(s&&d.person) s.textContent='Saved ✓';
-      }
+
       card.querySelectorAll('button[name="person"]').forEach(b=>{
         if(b.value!=='named') b.setAttribute('aria-pressed', b.value===d.person?'true':'false');
       });
@@ -452,31 +427,48 @@ document.querySelectorAll('.facecard form').forEach(form=>{
         countsEl.textContent=Object.entries(d.counts)
           .map(([k,v])=>(d.labels&&d.labels[k]?d.labels[k]:k)+' \\u00d7'+v).join(', ');
       }
-    }catch(e){
-      if(isBirth){ _birthRevert(form,'Not saved: network error'); return; }
-      form.submit();
-    }finally{
-      if(isBirth){
-        form.dataset.saving='';
-        if(form.dataset.pending){ form.dataset.pending=''; form.requestSubmit(); }
-      }
-    }
+    }catch(e){ form.submit(); }
   });
 });
-// Birth month/year + consent override autosave — no Save button needed.
+// Family-details (per-person, photo training set) autosave — no Save button.
 // The segmented month picker fires change/input mid-entry (e.g. month typed,
 // year not yet), so month edits only autosave once the value is complete;
 // a cleared/incomplete value flushes on focus-out instead. Checkbox toggles
 // autosave immediately (unless the month is mid-entry, then focus-out wins).
-document.querySelectorAll('.birthmonth-form').forEach(form=>{
+document.querySelectorAll('.person-details-form').forEach(form=>{
   const month=form.querySelector('input[name="birth_year_month"]');
+  const cb=form.querySelector('input[name="adult_consent"]');
   let timer=null;
   const complete=()=> !!month && /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month.value);
-  const submit=()=>{
-    const s=form.querySelector('.birthsaved');
+  const revert=(msg)=>{
+    if(month) month.value=form.dataset.savedMonth||'';
+    if(cb) cb.checked=form.dataset.savedChecked==='1';
+    const s=form.querySelector('.personsaved');
+    if(s) s.textContent=msg;
+  };
+  const submit=async ()=>{
+    if(form.dataset.saving){ form.dataset.pending='1'; return; }
+    form.dataset.saving='1';
+    const s=form.querySelector('.personsaved');
     if(s) s.textContent='Saving…';
-    if(typeof form.requestSubmit==='function') form.requestSubmit();
-    else form.submit();
+    try{
+      const r=await fetch(form.getAttribute('action'),{method:'POST',body:new FormData(form),headers:{'Accept':'application/json'}});
+      if(!r.ok){
+        let detail='save failed ('+r.status+')';
+        try{ const e=await r.json(); if(e&&e.detail) detail=String(e.detail); }catch(_){}
+        revert('Not saved: '+detail);
+        return;
+      }
+      const d=await r.json();
+      if(month) form.dataset.savedMonth=d.birth_year_month||month.value;
+      if(cb) form.dataset.savedChecked=d.adult_consent?'1':'0';
+      if(s) s.textContent='Saved ✓';
+    }catch(e){
+      revert('Not saved: network error');
+    }finally{
+      form.dataset.saving='';
+      if(form.dataset.pending){ form.dataset.pending=''; submit(); }
+    }
   };
   const schedule=()=>{
     if(timer) clearTimeout(timer);
@@ -499,7 +491,7 @@ document.querySelectorAll('.birthmonth-form').forEach(form=>{
     if(timer){ clearTimeout(timer); timer=null; }
     if(month.value===(form.dataset.savedMonth||'')) return;
     if(complete() || month.value===''){ submit(); return; }
-    const s=form.querySelector('.birthsaved');
+    const s=form.querySelector('.personsaved');
     if(s) s.textContent='Enter both month and year';
   });
 });
@@ -1647,6 +1639,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       <p class="eyebrow">TeSentinel · Local Review</p>
       <h1>Tesla Sentry Review Queue</h1>
     </div>
+    <a class="nextbtn facelink" href="/faces">Face Enrollment</a>
   </div>
   {_next_unreviewed_html}
   <div class="stats">
@@ -1706,30 +1699,6 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 for p in ("you", "wife", "daughter", "son", "not_us"))
             clear = ('<button type="submit" name="person" value="">Clear</button>'
                      if person else "")
-            # Birth month/year + adult consent are family-only controls: one
-            # save form per card, shown only once the card is tagged as family
-            # (preset or named). Strangers just get "Not like us" — no birth
-            # data is ever asked for them. Prefilled from the stored
-            # adult_from month (birth month = adult_from minus 18 years).
-            _af = sel.get("adult_from") if isinstance(sel, dict) else None
-            _birth_value = (f"{int(_af[:4]) - 18:04d}-{_af[5:7]}"
-                            if isinstance(_af, str) and len(_af) == 7
-                            and _af[:4].isdigit() else "")
-            _override_checked = (" checked" if isinstance(sel, dict)
-                                 and sel.get("consent_override_at") else "")
-            _is_family = bool(person and person not in faces.TEST_ONLY_PERSONS)
-            _saved_checked = ("1" if isinstance(sel, dict)
-                              and sel.get("consent_override_at") else "0")
-            _birth_form = f"""
-  <form method="post" action="/faces/tag" class="birthmonth-form" data-saved-month="{_birth_value}" data-saved-checked="{_saved_checked}"{'' if _is_family else ' style="display:none"'}>
-    <input type="hidden" name="key" value="{html.escape(img['key'])}">
-    <input type="hidden" name="birth_action" value="birth_month">
-    <label>Birth month/year (family only, optional; exact day never stored; autosaves on change)
-    <input type="month" name="birth_year_month" value="{_birth_value}" style="max-width:100%"></label>
-    <label><input type="checkbox" name="adult_consent" value="1"{_override_checked}>
-    18+ consent override (adult person consents to stay enrolled)</label>
-    <span class="birthsaved" role="status"></span>
-  </form>"""
             card = f"""
 <figure class="facecard" id="face-{idx}" data-person="{html.escape(person)}">
   <img src="/faces/image/{quote(img['key'], safe='/')}" alt="{html.escape(img['name'])}" loading="lazy">
@@ -1737,7 +1706,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <form method="post" action="/faces/tag">
     <input type="hidden" name="key" value="{html.escape(img['key'])}">
     {buttons}{clear}
-  </form>{_birth_form}
+  </form>
   <form method="post" action="/faces/tag">
     <input type="hidden" name="key" value="{html.escape(img['key'])}">
     <input name="person_name" placeholder="Named person, e.g. each child" size="18">
@@ -1766,11 +1735,45 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             sections += f'<h2>Footage crops</h2><div class="facegrid">{"".join(crop_cards)}</div>'
         grid = sections or ('<p>No enrollment images yet. Run a face spike survey, or drop '
                             'photos into the folder above and refresh.</p>')
+        # Per-person family details (photo training set only): birth month +
+        # adult consent are properties of the person, set once here — never
+        # repeated on every card. Autosaves on change (see _FACE_TAG_JS).
+        _person_rows = []
+        for _pd in faces.person_details(lib.library):
+            if _pd["dropped"]:
+                _status = f"dropped at 18 ({_pd['adult_from']}) — tick override to restore"
+            elif _pd["adult_consent"]:
+                _status = "adult consent recorded"
+            elif _pd["birth_year_month"]:
+                _status = f"minor until {_pd['adult_from']}"
+            else:
+                _status = "no birth month recorded"
+            _checked = " checked" if _pd["adult_consent"] else ""
+            _saved_checked = "1" if _pd["adult_consent"] else "0"
+            _person_rows.append(f"""
+    <form method="post" action="/faces/person-details" class="person-details-form" data-saved-month="{html.escape(_pd['birth_year_month'], quote=True)}" data-saved-checked="{_saved_checked}">
+      <input type="hidden" name="person" value="{html.escape(_pd['person'], quote=True)}">
+      <span><strong>{html.escape(_pd['label'])}</strong> <span class="sub">{_pd['photo_count']} photo(s) · {html.escape(_status)}</span></span>
+      <label>Birth month/year <input type="month" name="birth_year_month" value="{html.escape(_pd['birth_year_month'], quote=True)}" style="max-width:100%"></label>
+      <label><input type="checkbox" name="adult_consent" value="1"{_checked}> 18+ consent override</label>
+      <span class="personsaved" role="status"></span>
+    </form>""")
+        person_panel_html = ""
+        if _person_rows:
+            person_panel_html = f"""<section class="panel">
+  <h2>Family Details</h2>
+  <p class="hint">One row per enrolled person (from their tagged <b>photos</b> — the training
+  set). Birth month/year is optional and the exact day is never stored; from the month
+  they turn 18 the enrollment drops automatically unless the 18+ consent override is
+  recorded. Changes autosave. Strangers (“Not like us”) never appear here.</p>
+  {''.join(_person_rows)}
+</section>
+"""
         body = f"""
 <p class="back"><a href="/">← Queue</a></p>
 <header class="head">
   <p class="eyebrow">Local only · never shared</p>
-  <h1>Tag enrollment faces</h1>
+  <h1>Tag Enrollment Faces</h1>
   <p class="sub">Tag only the faces you care about — untagged faces are ignored, so you
   never need to tag everyone. Tag enrollment photos <b>You</b>, <b>Wife</b>, <b>Daughter</b>,
   <b>Son</b>, or use <b>Tag named</b> with each family member's own name (every child gets
@@ -1780,13 +1783,12 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   consented (confirmed for this library). <b>Not like us</b> is different: a temporary
   negative-validation tag — no template is ever built from it, the tag expires after
   30 days, and a validation run folds its score into aggregate-only statistics, then
-  discards the footage crop and the tag. Birth month/year and consent are <b>family-only</b>:
-  once a card is tagged as family, its birth month/year box appears (changes
-  autosave on their own — no save button) — give only
-  the birth month/year (the exact day is never stored), and from the month they turn 18 the
-  enrollment drops automatically unless the <b>18+ consent override</b> box is ticked to record
-  that person's own adult consent to stay enrolled. Strangers just get <b>Not like us</b>; no
-  birth data is ever asked for them. Tags are stored only in
+  discards the footage crop and the tag. Birth month/year and consent are <b>per-person</b>
+  settings in <b>Family Details</b> below (photo training set only, autosave on change) —
+  give only the birth month/year (the exact day is never stored), and from the month they
+  turn 18 the enrollment drops automatically unless the <b>18+ consent override</b> is
+  recorded. Strangers just get <b>Not like us</b>; no birth data is ever asked for them.
+  Tags are stored only in
   <code>{html.escape(str(faces.selections_path(lib.library)))}</code> on this machine —
   never committed or sent anywhere. Currently tagged:
   <span id="facecounts">{counts_line}</span>
@@ -1796,10 +1798,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   spike-survey crops from your labelled events. One clear frontal shot per person is enough
   to start; a second angle helps.</p>
 </header>
-{grid}
+{person_panel_html}{grid}
 <script>{_FACE_TAG_JS}</script>
 """
-        return _page("Tag enrollment faces", body, wide=True)
+        return _page("Tag Enrollment Faces", body, wide=True)
 
     @app.post("/faces/tag")
     def face_tag(request: Request, key: str = Form(...), person: str = Form(""),
@@ -1863,6 +1865,32 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             if img["key"] == key:
                 return RedirectResponse(f"/faces#face-{i}", status_code=303)
         return RedirectResponse("/faces", status_code=303)
+
+    @app.post("/faces/person-details")
+    def face_person_details(request: Request, person: str = Form(...),
+                            birth_year_month: str = Form(""),
+                            adult_consent: str = Form("")):
+        """Per-person birth month / adult consent (photo training set panel).
+
+        Applies to every selection of that person and autosaves from the
+        Family Details panel; JSON when requested (autosave), else redirect.
+        """
+        try:
+            entry = faces.update_person_birth_month(
+                lib.library, person,
+                birth_year_month=birth_year_month or None,
+                adult_consent=adult_consent in ("1", "on", "true", "yes"))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if "application/json" in request.headers.get("accept", ""):
+            return JSONResponse({
+                "person": entry["person"], "label": entry["label"],
+                "birth_year_month": entry["birth_year_month"],
+                "adult_consent": entry["adult_consent"],
+                "adult_from": entry["adult_from"],
+                "dropped": entry["dropped"],
+            })
+        return RedirectResponse(url="/faces", status_code=303)
 
     @app.get("/faces/image/{key:path}")
     def face_image(key: str):
@@ -2387,7 +2415,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       car is almost always worth a look (doors, handles, loading),
       so the top-moment <b>Family</b> button presets Interesting + Family in one
       click — but pair freely here (e.g. Boring + Family for a routine arrival you still want
-      marked as yours), and still judge Concern as if a stranger.</p>
+      marked as yours), and still judge Concern as if a stranger.
+      Tag household faces once on <a href="/faces">Face Enrollment</a>.</p>
       <form class="feedbackform" method="post" action="/events/{event_id}/feedback">
         <label>Camera <select name="camera">
           <option value="" selected>Whole event</option>

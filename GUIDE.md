@@ -379,12 +379,12 @@ scores, no image keys), then discards the embedding, removes the tag, and
 deletes the footage-crop copy. Unconsumed “Not like us” tags expire after
 30 days and their crops are purged with them. Enrolled family templates,
 by contrast, are built only from photos of people who consented to be
-enrolled in that library, and can be withdrawn the same way. A child's
-enrollment may optionally carry their birth month/year (never the exact
-day — only the derived month they turn 18 is stored); at the start of that
-month the enrollment is dropped automatically unless an 18+ consent
-override — that person's own adult consent to stay enrolled — has been
-recorded. (California
+enrolled in that library, and can be withdrawn the same way. Each enrolled
+person (photo training set, one Family Details row per person) may
+optionally carry their birth month/year (never the exact day — only the
+derived month they turn 18 is stored); at the start of that month the
+enrollment is dropped automatically unless an 18+ consent override — that
+person's own adult consent to stay enrolled — has been recorded. (California
 note: CCPA duties attach to covered *businesses*; biometric processing
 that uniquely identifies a consumer is “sensitive personal information”
 there, and the “publicly available” exclusion does not cover biometrics

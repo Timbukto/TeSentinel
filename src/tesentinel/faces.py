@@ -253,6 +253,100 @@ def update_birth_month(library: str | Path, key: str,
         return sel
 
 
+def person_details(library: str | Path,
+                   now: Optional[datetime] = None) -> list[dict[str, Any]]:
+    """Per-person enrollment details for the Family Details panel.
+
+    Derived only from the *photo* training set (selections whose key starts
+    ``photos/``): birth month and adult consent are per-person settings,
+    shown once per person — never repeated on every footage-crop card.
+    A person whose ``adult_from`` month has arrived with no consent
+    override reports ``dropped=True`` so the panel can offer the override.
+    """
+    by_person: dict[str, dict[str, Any]] = {}
+    for key, sel in load_selections(library).items():
+        if not key.startswith("photos/"):
+            continue
+        person = _normalised_person(sel)
+        if person is None or person in TEST_ONLY_PERSONS:
+            continue
+        entry = by_person.setdefault(person, {
+            "person": person,
+            "label": person_label(sel) if isinstance(sel, dict) else person,
+            "photo_count": 0,
+            "birth_year_month": "",
+            "adult_from": "",
+            "adult_consent": False,
+            "dropped": False,
+        })
+        entry["photo_count"] += 1
+        af = sel.get("adult_from") if isinstance(sel, dict) else None
+        if isinstance(af, str) and len(af) == 7 and af[:4].isdigit() \
+                and not entry["birth_year_month"]:
+            entry["birth_year_month"] = f"{int(af[:4]) - 18:04d}-{af[5:7]}"
+            entry["adult_from"] = af
+        if isinstance(sel, dict) and sel.get("consent_override_at"):
+            entry["adult_consent"] = True
+        if _matured_without_override(sel, now):
+            entry["dropped"] = True
+    order = {p: i for i, p in enumerate(
+        ("you", "wife", "daughter", "son", "other"))}
+    return sorted(by_person.values(),
+                  key=lambda e: (order.get(e["person"], 99), e["label"]))
+
+
+def update_person_birth_month(library: str | Path, person: str,
+                              birth_year_month: str | None = None,
+                              adult_consent: bool = False) -> dict[str, Any]:
+    """Apply a birth-month / adult-consent setting to every selection of a person.
+
+    The setting is per-person (from the photo training set panel) but stored
+    on each of that person's selections so expiry/enrollable checks stay
+    per-selection. Returns the refreshed `person_details` entry for `person`.
+    """
+    if person == "unsure":
+        person = "not_us"
+    if person in TEST_ONLY_PERSONS:
+        raise ValueError("birth month / adult consent apply to family "
+                         "enrollments only, never to 'Not like us' samples")
+    if not person or (person not in PERSONS and not _SLUG_RE.match(person)):
+        raise ValueError(f"unknown person: {person!r}")
+    adult_from = _adult_from(birth_year_month) if birth_year_month else None
+    with _SAVE_LOCK:
+        selections = load_selections(library)
+        keys = [k for k, sel in selections.items()
+                if _normalised_person(sel) == person]
+        if not keys:
+            raise ValueError(f"no selections for person {person!r}")
+        now = datetime.now(timezone.utc)
+        if adult_consent and adult_from and now.strftime("%Y-%m") < adult_from:
+            raise ValueError(
+                "adult consent override can only be recorded once "
+                "the person has reached the adult_from month")
+        for key in keys:
+            sel = selections[key]
+            if adult_from:
+                sel["adult_from"] = adult_from
+                sel["minor_at_enrollment"] = now.strftime("%Y-%m") < adult_from
+                if adult_consent:
+                    sel.setdefault("consent_override_at",
+                                   now.isoformat(timespec="seconds"))
+                else:
+                    sel.pop("consent_override_at", None)
+            else:
+                sel.pop("adult_from", None)
+                sel.pop("minor_at_enrollment", None)
+                if adult_consent:
+                    sel.setdefault("consent_override_at",
+                                   now.isoformat(timespec="seconds"))
+                else:
+                    sel.pop("consent_override_at", None)
+            sel["updated_at"] = now.isoformat(timespec="seconds")
+            selections[key] = sel
+        _write_selections(library, selections)
+    return next(e for e in person_details(library) if e["person"] == person)
+
+
 def resolve_enrollment_image(library: str | Path, key: str) -> Path | None:
     """Resolve a selections/image key (relative to face_enrollment/) safely."""
     base = enrollment_dir(library).resolve()

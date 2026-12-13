@@ -184,7 +184,7 @@ class TestWebUi(unittest.TestCase):
         # clicked button's person value and the tag would be cleared.
         self.assertIn("new FormData(form, ev.submitter)", faces_page)
         self.assertIn("data.set('person', ev.submitter.value)", faces_page)
-        self.assertIn("Tag enrollment faces", faces_page)
+        self.assertIn("Tag Enrollment Faces", faces_page)
         self.client.post("/faces/tag",
                          data={"key": "spike_crops/crop_one.jpg", "person": "not_us"})
         counts = faces.selection_counts(self.library)
@@ -216,16 +216,15 @@ class TestWebUi(unittest.TestCase):
         self.assertEqual(sel["adult_from"], "2036-06")
         self.assertNotIn("birth_date", sel)
         self.assertEqual(faces.selection_counts(self.library)["daughter"], 1)
-        # Exactly one birth-month form per card (family-only, grouped in a
-        # fieldset with month + checkbox + status), and no Save button:
-        # changes autosave via requestSubmit on change.
+        # Birth month/consent live once per person in Family Details (photo
+        # training set), never repeated per card; changes autosave.
         faces_page = self.client.get("/faces").text
-        n_forms = faces_page.count('class="birthmonth-form"')
-        self.assertGreater(n_forms, 0)
+        self.assertIn("Family Details", faces_page)
+        self.assertEqual(faces_page.count('class="person-details-form"'), 1)
+        self.assertNotIn('class="birthmonth-form"', faces_page)
         self.assertNotIn("<fieldset style=", faces_page)  # no visual grouping box
-        self.assertNotIn(">Save birth month/year</button>", faces_page)
-        self.assertIn("requestSubmit", faces_page)
-        self.assertIn('class="birthsaved"', faces_page)
+        self.assertIn("person-details-form", faces_page)
+        self.assertIn('class="personsaved"', faces_page)
         self.assertIn("data-saved-month", faces_page)
         # Standalone save updates the birth month without changing the tag.
         r = self.client.post("/faces/tag", follow_redirects=False, data={
@@ -240,8 +239,19 @@ class TestWebUi(unittest.TestCase):
             "key": "photos/visa_you.jpg", "birth_action": "birth_month",
             "birth_year_month": "2019-01", "adult_consent": "1"})
         self.assertEqual(r.status_code, 400)
-        # Queue links to the tagging page.
+        # Per-person details endpoint updates the person's birth month.
+        r = self.client.post("/faces/person-details",
+                             headers={"Accept": "application/json"},
+                             data={"person": "daughter",
+                                   "birth_year_month": "2017-03"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["birth_year_month"], "2017-03")
+        sel = faces.load_selections(self.library)["photos/visa_you.jpg"]
+        self.assertEqual(sel["adult_from"], "2035-03")
+        # Queue links to the tagging page (header Face Enrollment + stat chip).
         self.assertIn('href="/faces"', self.client.get("/").text)
+        self.assertIn('class="nextbtn facelink" href="/faces"',
+                      self.client.get("/").text)
 
     def test_same_spot_signoff_and_queue_cluster(self):
         from PIL import Image

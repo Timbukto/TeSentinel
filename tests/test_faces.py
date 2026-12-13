@@ -222,6 +222,53 @@ class TestNotLikeUsValidation(unittest.TestCase):
         self.assertIn("consent_override_at", sel4)
         self.assertNotIn("adult_from", sel4)
 
+    def test_person_details_photos_only_and_update_all(self):
+        self._photo("d1.jpg")
+        self._photo("d2.jpg")
+        self._crop("dcrop.jpg")
+        faces.save_selection(self.library, "photos/d1.jpg", "daughter",
+                             birth_year_month="2018-06")
+        faces.save_selection(self.library, "photos/d2.jpg", "daughter")
+        faces.save_selection(self.library, "spike_crops/dcrop.jpg", "daughter")
+        details = faces.person_details(self.library)
+        self.assertEqual(len(details), 1)
+        entry = details[0]
+        self.assertEqual(entry["person"], "daughter")
+        self.assertEqual(entry["photo_count"], 2)  # crops don't count here
+        self.assertEqual(entry["birth_year_month"], "2018-06")
+        self.assertFalse(entry["dropped"])
+        # One per-person update reaches every selection of that person.
+        updated = faces.update_person_birth_month(
+            self.library, "daughter", birth_year_month="2019-01")
+        self.assertEqual(updated["birth_year_month"], "2019-01")
+        for key in ("photos/d1.jpg", "photos/d2.jpg", "spike_crops/dcrop.jpg"):
+            self.assertEqual(
+                faces.load_selections(self.library)[key]["adult_from"],
+                "2037-01")
+        with self.assertRaises(ValueError):
+            faces.update_person_birth_month(self.library, "not_us",
+                                            adult_consent=True)
+        with self.assertRaises(ValueError):
+            faces.update_person_birth_month(self.library, "nobody",
+                                            birth_year_month="2010-01")
+
+    def test_person_details_dropped_then_consent_restores(self):
+        self._photo("adult.jpg")
+        # Born Jun 2008 -> adult_from Jun 2026: already dropped by Dec 2026.
+        faces.save_selection(self.library, "photos/adult.jpg", "son",
+                             birth_year_month="2008-06")
+        entry = faces.person_details(self.library)[0]
+        self.assertTrue(entry["dropped"])
+        self.assertEqual(entry["birth_year_month"], "2008-06")
+        # Standalone adult consent (no birth month) restores enrollability.
+        updated = faces.update_person_birth_month(
+            self.library, "son", birth_year_month=None, adult_consent=True)
+        self.assertTrue(updated["adult_consent"])
+        self.assertFalse(updated["dropped"])
+        self.assertEqual(updated["adult_from"], "")
+        sel = faces.load_selections(self.library)["photos/adult.jpg"]
+        self.assertIn("consent_override_at", sel)
+
     def test_cosine_similarity(self):
         self.assertAlmostEqual(
             faces.cosine_similarity([1.0, 0.0], [1.0, 0.0]), 1.0)
