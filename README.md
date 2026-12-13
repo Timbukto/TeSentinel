@@ -161,6 +161,44 @@ that never leaves the vehicle, so they are not decryptable off-car
 not read them. Clips copied while the car was still writing (all-zero
 wrapped-key block) can never be decrypted; re-copy from the stick.
 
+## Storage requirements & download cadence
+
+Measured on the project owner's real stick (115 GB, firmware 2026.20+
+encrypted clips, Nov 27–Dec 12 2026 sample — your rates will differ by
+parking patterns):
+
+| Quantity | Observed |
+|---|---|
+| Sentry event size | median 0.33 GB, mean 0.84 GB, max 2.57 GB |
+| Sentry generation | ~5 GB/day averaged over 16 days; 8–17 GB on busy days (10–48 events/day) |
+| Rolling `RecentClips` buffer on a 115 GB stick | ~42 GB (auto-overwritten, not downloaded) |
+| Stick free space when full | car keeps deleting oldest Sentry events, holding ~7 GB free |
+
+**When footage gaps start.** The car deletes the *oldest* Sentry events
+first when space runs low (owner's manual), so an event recorded after
+your last download is only at risk once the car has cycled through:
+*(free space) + (size of all already-backed-up Sentry events still on
+the stick)*. With the sample numbers (7 GB free + 73 GB of backed-up
+events ≈ 80 GB of headroom at 5–9 GB/day) that's roughly **9–15 days**
+from the last download — call it **download at least weekly** on a
+128 GB-class stick to be safe on busy weeks. Events already copied into
+the library are never affected by stick housekeeping.
+
+**Computer-side storage per event** (add up what you keep):
+
+- Decrypted staging copy: ~0.85 GB/event — transient; delete after a
+  successful ingest if disk is tight.
+- Library copy (`events/` + DB + contact sheets): ~0.85 GB/event —
+  the durable archive. 100 events ≈ 85 GB; at the sample rate
+  (~180 events/month) that's ~150 GB/month of growth, so plan a
+  retention policy for labelled-boring events.
+- Keeping both staging and library: budget ~1.7 GB/event, i.e. ~170 GB
+  per 100 events, before first load.
+
+A larger stick (256 GB+) stretches the download cadence roughly
+proportionally to the extra space beyond the rolling buffer, but does
+not change computer-side growth per event.
+
 ## Web review UI
 
 The CLI pipeline is the engine (ingest/analyse from the thumbstick, batch

@@ -412,6 +412,7 @@ def analyze_library(
             probe = probes.get(f["filename"]) or probes.get(f["camera"])
             if probe:
                 db.update_file_probe(conn, int(f["id"]), probe)
+        conn.commit()  # per-event commit: progress survives a crash mid-run
         stats["analysed"] += 1
 
     def record_error(conn, event, exc: Exception) -> None:
@@ -420,6 +421,7 @@ def analyze_library(
             "score": 0.0, "tier": "likely_boring", "reasons": [str(exc)],
             "metrics": {}, "vlm": None, "status": "error", "error": str(exc),
         })
+        conn.commit()
 
     with db.connect(db_file) as conn:
         db.init_db(conn)

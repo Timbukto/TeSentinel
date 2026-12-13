@@ -32,28 +32,95 @@ TIER_LABELS = {
     "unanalysed": "NOT ANALYSED YET",
 }
 TIER_ORDER = {"review": 0, "brief_look": 1, "likely_boring": 2, "unanalysed": 3}
-CAMERA_ORDER = {"front": 0, "left_repeater": 1, "right_repeater": 2, "back": 3}
+CAMERA_ORDER = {
+    "front": 0, "left_repeater": 1, "left_pillar": 2,
+    "right_repeater": 3, "right_pillar": 4, "back": 5,
+}
 VERDICTS = {"interesting", "boring", "unsure"}
 
+# Design system (design-taste-frontend, software/dev-tool kind): sharp
+# radius, one graphite system with a single amber accent, equal content
+# edges via .wrap, hover/press micro-motion, reduced-motion rest state.
 _CSS = """
-body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:24px;max-width:1100px}
-a{color:#93c5fd} h1{font-size:22px} h2{font-size:17px}
-.card{background:#1d1d1d;border:1px solid #333;border-radius:10px;padding:14px 16px;margin:12px 0}
-.badge{display:inline-block;padding:2px 10px;border-radius:12px;font-size:12px;font-weight:700}
+:root{--bg:#0e0f11;--panel:#17191d;--panel2:#1f2227;--line:#2b2f36;--ink:#e8eaed;--mut:#9aa3ad;--amber:#f5a524;--red:#e5484d;--green:#3fb68b;--blue:#6ea8fe}
+*{box-sizing:border-box}
+html{scrollbar-color:#3a4048 var(--bg)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 20px 72px}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:3px}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+h1{font-size:27px;line-height:1.15;letter-spacing:-.01em;margin:6px 0 10px}
+h2{font-size:17px;margin:0}
+h3{font-size:15px}
+.eyebrow{font-size:11px;font-weight:700;letter-spacing:.15em;text-transform:uppercase;color:var(--amber);margin:0}
+.sub{color:var(--mut);max-width:72ch}
+.skip{position:absolute;left:-9999px;top:0;background:var(--amber);color:#111;padding:10px 14px;font-weight:700;z-index:20}
+.skip:focus{left:12px;top:12px}
+.head{padding:6px 0 16px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.stats{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 10px}
+.stat{display:inline-flex;align-items:baseline;gap:7px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px;color:var(--ink);font-size:13px;text-transform:uppercase;letter-spacing:.05em;transition:transform .12s ease,border-color .12s ease}
+.stat b{font-size:17px;font-variant-numeric:tabular-nums;letter-spacing:0}
+a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px)}
+.toolbar{position:sticky;top:0;z-index:5;display:flex;gap:12px;flex-wrap:wrap;align-items:end;background:rgba(14,15,17,.92);border:1px solid var(--line);border-radius:6px;padding:12px;margin:16px 0}
+.toolbar label,.feedbackform label{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.card{display:grid;grid-template-columns:224px 1fr;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden;margin:12px 0;transition:transform .12s ease,border-color .12s ease}
+.card:hover{transform:translateY(-2px);border-color:#41474f}
+.thumb{display:block;overflow:hidden;background:#000;min-height:150px}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .18s ease}
+.card:hover .thumb img{transform:scale(1.03)}
+.thumbfallback{display:flex;height:100%;min-height:150px;align-items:center;justify-content:center;color:var(--mut);font-size:34px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--panel2)}
+.cardbody{padding:14px 18px 16px;min-width:0}
+.cardhead{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.titlerow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.titlerow h2 a{color:var(--ink)}
+.titlerow h2 a:hover{color:var(--amber)}
+.score{font-size:29px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.score small{font-size:12px;color:var(--mut);font-weight:600}
+.badge{display:inline-block;padding:3px 8px;border-radius:4px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
 .review{background:#b91c1c;color:#fff}.brief_look{background:#b45309;color:#fff}
 .likely_boring,.unanalysed{background:#374151;color:#d1d5db}
 .fb-interesting{background:#166534;color:#fff}.fb-boring{background:#374151;color:#d1d5db}
 .fb-unsure{background:#854d0e;color:#fff}
-.score{float:right;font-size:18px;font-weight:700}
-.bar{height:7px;background:#333;border-radius:4px;margin:8px 0}.bar>div{height:7px;background:#f59e0b;border-radius:4px}
+.bar{height:6px;background:var(--line);border-radius:3px;margin:12px 0 10px;overflow:hidden}
+.bar>div{height:100%;background:var(--amber);border-radius:3px}
+.reasons{margin:0;padding-left:18px;color:#c6ccd3}
+.reasons li{margin:2px 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
-video{width:100%;background:#000;border-radius:8px}
-img.sheet{max-width:100%;border-radius:8px}
-.controls{background:#1d1d1d;border:1px solid #333;border-radius:10px;padding:12px 16px;margin:14px 0;display:flex;gap:16px;flex-wrap:wrap;align-items:center}
-button,input,select{font-size:14px;padding:6px 10px;border-radius:6px;border:1px solid #444;background:#222;color:#eee}
-button{cursor:pointer} button:hover{background:#333}
-table{border-collapse:collapse} td,th{border:1px solid #333;padding:5px 10px;font-size:13px}
-.sub{color:#aaa} .nav{display:flex;justify-content:space-between;margin:10px 0}
+.grid.sheets{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+video{width:100%;background:#000;border-radius:6px;display:block}
+img.sheet{max-width:100%;border-radius:6px;display:block}
+figcaption.camlabel{padding:6px 2px 0;color:var(--mut);font-size:13px}
+.controls{position:sticky;top:0;z-index:5;background:rgba(23,25,29,.96);border:1px solid var(--line);border-radius:6px;padding:12px 16px;margin:14px 0;display:flex;gap:14px 16px;flex-wrap:wrap;align-items:center}
+.controls label{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--mut)}
+button,input,select{font-size:14px;min-height:44px;padding:8px 12px;border-radius:6px;border:1px solid #3a4048;background:var(--panel2);color:var(--ink)}
+button{cursor:pointer;font-weight:600;transition:transform .1s ease,background .1s ease}
+button:hover{background:#262b31;transform:translateY(-1px)}
+button:active{transform:translateY(0) scale(.98)}
+input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--amber)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px 18px;margin:14px 0}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
+table{border-collapse:collapse;width:100%;background:var(--panel)}
+td,th{border-bottom:1px solid var(--line);padding:8px 12px;font-size:13px;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap}
+th{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--mut);background:var(--panel2)}
+.nav{display:flex;justify-content:space-between;gap:12px;margin:10px 0;font-size:14px}
+.back{font-size:14px}
+.feedbackform{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+.err{color:#f87171}
+pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:12px;overflow-x:auto}
+@media (max-width:680px){
+  .wrap{padding:20px 14px 56px}
+  .card{grid-template-columns:1fr}
+  .thumb{min-height:0;aspect-ratio:16/9}
+  .thumbfallback{min-height:0}
+  h1{font-size:23px}
+  .grid{grid-template-columns:1fr}
+  .controls{position:static}
+  .toolbar{position:static}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none!important}
+}
 """
 
 _SYNC_JS = """
@@ -101,9 +168,15 @@ def _loads(value: Any, default: Any) -> Any:
 
 def _page(title: str, body: str) -> HTMLResponse:
     doc = (
-        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<!DOCTYPE html>\n"
+        '<html lang="en" data-type="software" data-radius="sharp">'
+        '<head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="page-type" content="software">'
+        '<meta name="site-kind" content="software">'
+        '<meta name="description" content="Local review queue for Tesla Sentry events: ranked events, synced cameras, feedback.">'
         f"<title>{html.escape(title)}</title><style>{_CSS}</style></head>"
-        f"<body>{body}</body></html>"
+        f'<body><a class="skip" href="#main">Skip to content</a><main id="main" class="wrap">{body}</main></body></html>'
     )
     return HTMLResponse(doc)
 
@@ -242,27 +315,52 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             reasons = "".join(f"<li>{html.escape(r)}</li>" for r in e["reasons"][:3])
             fb = ""
             if e["latest_feedback"]:
-                fb = (f' <span class="badge fb-{html.escape(e["latest_feedback"])}">'
+                fb = (f'<span class="badge fb-{html.escape(e["latest_feedback"])}">'
                       f'{html.escape(e["latest_feedback"])}</span>')
+            sheets = e.get("contact_sheets") or {}
+            thumb_cam = next(
+                (c for c in ("front", "left_repeater", "right_repeater", "back") if c in sheets),
+                next(iter(sheets), None),
+            )
+            if thumb_cam:
+                thumb = (f'<img src="/events/{e["id"]}/contact/{quote(thumb_cam)}" '
+                         f'alt="" loading="lazy">')
+            else:
+                thumb = f'<span class="thumbfallback" aria-hidden="true">{score:.0f}</span>'
+            bar_w = max(0, min(100, score))
             cards.append(f"""
 <article class="card">
-  <span class="score">{score:.0f}</span>
-  {_badge(e["tier"])}{fb}
-  <h2 style="display:inline;margin-left:10px"><a href="/events/{e['id']}">#{e['id']} {html.escape(e['name'])}</a></h2>
-  <div class="bar"><div style="width:{max(0, min(100, score)):.0f}%"></div></div>
-  <ul>{reasons}</ul>
+  <a class="thumb" href="/events/{e['id']}" tabindex="-1" aria-hidden="true">{thumb}</a>
+  <div class="cardbody">
+    <div class="cardhead">
+      <div class="titlerow">{_badge(e["tier"])}{fb}
+        <h2><a href="/events/{e['id']}">#{e['id']} {html.escape(e['name'])}</a></h2>
+      </div>
+      <div class="score">{score:.0f}<small> /100</small></div>
+    </div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+         aria-valuenow="{bar_w:.0f}"><div style="width:{bar_w:.0f}%"></div></div>
+    <ul class="reasons">{reasons}</ul>
+  </div>
 </article>""")
         body = f"""
-<h1>Tesla Sentry review queue</h1>
-<p class="sub">{len(events)} events ·
-REVIEW: {counts.get('review', 0)} · BRIEF LOOK: {counts.get('brief_look', 0)} ·
-LIKELY BORING: {counts.get('likely_boring', 0)} ·
-NOT ANALYSED: {counts.get('unanalysed', 0)}<br>
-Local-only review UI. Ranking suggestion only — original footage is never deleted by this tool.</p>
-<form method="get" action="/">
+<header class="head">
+  <p class="eyebrow">Tesla Sentry AI · Local review</p>
+  <h1>Tesla Sentry review queue</h1>
+  <div class="stats">
+    <span class="stat">{len(events)} events</span>
+    <a class="stat" href="/?tier=review">Review <b>{counts.get('review', 0)}</b></a>
+    <a class="stat" href="/?tier=brief_look">Brief look <b>{counts.get('brief_look', 0)}</b></a>
+    <a class="stat" href="/?tier=likely_boring">Likely boring <b>{counts.get('likely_boring', 0)}</b></a>
+    <a class="stat" href="/?tier=unanalysed">Not analysed <b>{counts.get('unanalysed', 0)}</b></a>
+  </div>
+  <p class="sub">Ranking suggestion only — original footage is never deleted by this tool.
+  Work the REVIEW tier first; label events interesting / boring / unsure as you go.</p>
+</header>
+<form class="toolbar" method="get" action="/">
   <label>Tier <select name="tier">{opts}</select></label>
   <label>Search <input name="q" value="{html.escape(q)}" placeholder="event name…"></label>
-  <button type="submit">Filter</button>
+  <button type="submit">Filter events</button>
   <a href="/">Reset</a>
 </form>
 {''.join(cards) if cards else '<p>No events match. Run the pipeline first (tesla-sentry-ai pipeline …).</p>'}
@@ -319,17 +417,28 @@ Local-only review UI. Ranking suggestion only — original footage is never dele
         vlm_html = ""
         if event.get("vlm"):
             vlm_html = f"<h3>VLM</h3><pre>{html.escape(json.dumps(event['vlm'], indent=2)[:2000])}</pre>"
-        err_html = f'<p style="color:#f87171">{html.escape(str(event["error"]))}</p>' if event.get("error") else ""
+        err_html = f'<p class="err">{html.escape(str(event["error"]))}</p>' if event.get("error") else ""
         score = event["score"] or 0
+        bar_w = max(0, min(100, score))
 
         body = f"""
-<p><a href="/">← Queue</a></p>
+<p class="back"><a href="/">← Queue</a></p>
 <div class="nav"><span>{prev_link}</span><span>{next_link}</span></div>
-<span class="score">{score:.0f}</span>
-{_badge(event["tier"])}
-<h1 style="display:inline;margin-left:10px">#{event['id']} {html.escape(event['name'])}</h1>
-<div class="bar"><div style="width:{max(0, min(100, score)):.0f}%"></div></div>
-<ul>{reasons}</ul>{err_html}{vlm_html}
+<header class="head">
+  <p class="eyebrow">Sentry event</p>
+  <div class="titlerow">{_badge(event["tier"])}
+    <h1>#{event['id']} {html.escape(event['name'])}</h1>
+  </div>
+  <div class="cardhead">
+    <p class="sub" style="margin:0">Score <span class="score">{score:.0f}<small> /100</small></span></p>
+  </div>
+  <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+       aria-valuenow="{bar_w:.0f}"><div style="width:{bar_w:.0f}%"></div></div>
+</header>
+<section class="panel">
+  <h2>Why it ranked here</h2>
+  <ul class="reasons">{reasons}</ul>{err_html}{vlm_html}
+</section>
 <div class="controls">
   <button id="playAll" type="button">▶ Play all</button>
   <button id="pauseAll" type="button">⏸ Pause all</button>
@@ -340,20 +449,22 @@ Local-only review UI. Ranking suggestion only — original footage is never dele
   {toggles}
 </div>
 <div class="grid">{''.join(videos) if videos else '<p>No video files recorded for this event.</p>'}</div>
-<h2>Contact sheets</h2>
-<div class="grid">{sheets if sheets else '<p>None (run analyse first).</p>'}</div>
-<h2>Camera motion metrics</h2>
-<table><tr><th>Camera</th><th>Samples</th><th>Mean Δ</th><th>Peak Δ</th><th>Active</th><th>Max % changed</th></tr>{rows}</table>
-<h2>Your feedback</h2>
-<ul>{feedback_items}</ul>
-<form method="post" action="/events/{event_id}/feedback">
-  <label>Verdict <select name="verdict" required>
-    <option value="interesting">Interesting</option>
-    <option value="boring">Boring</option>
-    <option value="unsure">Unsure</option></select></label>
-  <label>Note <input name="note" size="40" placeholder="optional…"></label>
-  <button type="submit">Save feedback</button>
-</form>
+<h2 style="margin:22px 0 10px">Contact sheets</h2>
+<div class="grid sheets">{sheets if sheets else '<p>None (run analyse first).</p>'}</div>
+<h2 style="margin:22px 0 10px">Camera motion metrics</h2>
+<div class="tablewrap"><table><tr><th>Camera</th><th>Samples</th><th>Mean Δ</th><th>Peak Δ</th><th>Active</th><th>Max % changed</th></tr>{rows}</table></div>
+<h2 style="margin:22px 0 10px">Your feedback</h2>
+<section class="panel">
+  <ul class="reasons">{feedback_items}</ul>
+  <form class="feedbackform" method="post" action="/events/{event_id}/feedback">
+    <label>Verdict <select name="verdict" required>
+      <option value="interesting">Interesting</option>
+      <option value="boring">Boring</option>
+      <option value="unsure">Unsure</option></select></label>
+    <label>Note <input name="note" size="40" placeholder="optional…"></label>
+    <button type="submit">Save feedback</button>
+  </form>
+</section>
 <script>{_SYNC_JS}</script>
 """
         return _page(f"Event #{event_id} {event['name']}", body)

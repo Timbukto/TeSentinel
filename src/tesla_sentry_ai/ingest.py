@@ -22,9 +22,12 @@ KNOWN_CAMERAS = {
     "back": "back",
     "left_repeater": "left_repeater",
     "right_repeater": "right_repeater",
-    # defensive aliases seen in various exports
-    "left_pillar": "left_repeater",
-    "right_pillar": "right_repeater",
+    # AI4 cars have physically distinct pillar cameras (B-pillar) in
+    # addition to the fender repeaters — never merge them (merging made
+    # two parallel angles look like one sequential timeline in analysis).
+    "left_pillar": "left_pillar",
+    "right_pillar": "right_pillar",
+    # defensive alias seen in various exports
     "rear": "back",
 }
 VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".avi"}

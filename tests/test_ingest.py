@@ -34,6 +34,10 @@ class TestIngest(unittest.TestCase):
         self.assertEqual(camera_for_file(Path("2019-09-07_19-20-02-left_repeater.mp4")), "left_repeater")
         self.assertEqual(camera_for_file(Path("front.mp4")), "front")
         self.assertEqual(camera_for_file(Path("back.mp4")), "back")
+        # AI4 pillar cameras are distinct angles, not repeater aliases.
+        self.assertEqual(camera_for_file(Path("2026-11-27_18-49-27-left_pillar.mp4")), "left_pillar")
+        self.assertEqual(camera_for_file(Path("2026-11-27_18-49-27-right_pillar.mp4")), "right_pillar")
+        self.assertEqual(camera_for_file(Path("left_pillar.mp4")), "left_pillar")
 
     def test_discover_from_drive_root(self):
         events = discover_events(self.source)
