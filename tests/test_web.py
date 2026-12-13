@@ -84,12 +84,34 @@ class TestWebUi(unittest.TestCase):
         self.assertNotIn('href="/?tier=unanalysed"', r.text)
         with db.connect(db.default_db_path(self.library)) as conn:
             db.init_db(conn)
-            db.insert_event(
+            pending_id = int(db.insert_event(
                 conn, name="2026-01-07_09-00-00", fingerprint="pending",
                 source_dir="", library_dir=str(self.library),
-                ingest_mode="reference", files=[])
+                ingest_mode="reference", files=[]))
         r = self.client.get("/")
         self.assertIn('href="/?tier=unanalysed">Not Analysed <b>1</b>', r.text)
+        # While analysis is pending the queue says so loudly and steers
+        # review to analysed events first.
+        self.assertIn("Analysis still running: 1 event(s) not yet analysed.", r.text)
+        self.assertIn('href="/?analysed=1">Review analysed only', r.text)
+        self.assertIn('class="card pending"', r.text)
+        self.assertIn('class="score">—<small>', r.text)
+        self.assertIn('aria-valuetext="Not analysed yet"', r.text)
+        # Next Unreviewed skips the pending event even under newest-first
+        # (where it would otherwise be first).
+        newest = self.client.get("/?sort=newest").text
+        self.assertIn(f'href="/events/{self.event_id}">Next Unreviewed: #{self.event_id}',
+                      newest)
+        self.assertNotIn(f"Next Unreviewed: #{pending_id}", newest)
+        # Analysed-only view hides pending events and says so.
+        only = self.client.get("/?analysed=1").text
+        self.assertIn("Showing analysed events only", only)
+        self.assertIn("2026-01-01_10-00-00", only)
+        self.assertNotIn("2026-01-07_09-00-00", only)
+        # The pending-only view carries the inverse warning.
+        pend = self.client.get("/?tier=unanalysed").text
+        self.assertIn("still being analysed", pend)
+        self.assertIn("2026-01-07_09-00-00", pend)
 
     def test_queue_human_time_search_date_and_sort(self):
         from tesentinel.webapp import _event_matches_search
@@ -630,7 +652,7 @@ class TestWebUi(unittest.TestCase):
         self.assertNotIn("aria-selected", r.text)
         self.assertIn('aria-label="Score"', r.text)
         self.assertIn('aria-valuetext="82 of 100"', r.text)
-        self.assertIn(".sub a,.hint a{text-decoration:underline", r.text)
+        self.assertIn(".pendingbanner a,.sub a,.hint a{text-decoration:underline", r.text)
         self.assertIn(".segbar button.staticseg{color:var(--mut)}", r.text)
 
     def test_detail_fileless_event_has_no_player_chrome(self):

@@ -133,6 +133,8 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .toolbar label,.feedbackform label{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 .card{display:grid;grid-template-columns:148px 1fr;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden;margin:8px 0;transition:transform .12s ease,border-color .12s ease}
 .card:hover{transform:translateY(-1px);border-color:#41474f}
+.card.pending{border-style:dashed;border-color:#7a5a1e}
+.pendingbanner{border:1px solid var(--amber);background:#2a2113;border-radius:6px;padding:12px 16px;margin:14px 0}
 .thumb{display:block;overflow:hidden;background:#000;aspect-ratio:16/10}
 .thumb img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .18s ease}
 .card:hover .thumb img{transform:scale(1.03)}
@@ -256,7 +258,7 @@ pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
 .focuswrap.allcams .campanel{display:block}
 .segbar button.active{border-color:var(--amber);background:var(--panel2)}
 .hint{color:var(--mut);font-size:13px;margin:8px 0 0}
-.sub a,.hint a{text-decoration:underline;text-underline-offset:3px}
+.pendingbanner a,.sub a,.hint a{text-decoration:underline;text-underline-offset:3px}
 @media (max-width:900px){.detailgrid{grid-template-columns:minmax(0,1fr)}.focuswrap.allcams{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:680px){
   .wrap{padding:20px 14px 56px}
@@ -1641,7 +1643,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     def index(tier: str = Query(default=""), q: str = Query(default=""),
               date: str = Query(default=""), sort: str = Query(default=""),
               erratic: str = Query(default=""), violent: str = Query(default=""),
-              sustained: str = Query(default="")):
+              sustained: str = Query(default=""), analysed: str = Query(default="")):
         events = lib.load_all()
         counts: dict[str, int] = {}
         for e in events:
@@ -1659,6 +1661,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             filtered = [e for e in filtered if _is_violent(e)]
         if sustained == "1":
             filtered = [e for e in filtered if _is_sustained(e)]
+        if analysed == "1":
+            filtered = [e for e in filtered if e["tier"] != "unanalysed"]
         if sort in ("newest", "oldest"):
             def _dt_key(e: dict[str, Any]) -> tuple[float, int]:
                 dt = _parse_event_dt(e["name"])
@@ -1712,22 +1716,25 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             else:
                 thumb = f'<span class="thumbfallback" aria-hidden="true">{score:.0f}</span>'
             bar_w = max(0, min(100, score))
+            _pending = e["tier"] == "unanalysed"
+            _score_html = "—" if _pending else f"{score:.0f}"
+            _bar_text = "Not analysed yet" if _pending else f"{score:.0f} of 100"
             _display_time = _event_display_time(e["name"])
             _time_html = (f'<p class="eventtime">{html.escape(_display_time)}</p>'
                           if _display_time else "")
             cards.append(f"""
-<article class="card">
+<article class="card{' pending' if _pending else ''}">
   <a class="thumb" href="/events/{e['id']}" tabindex="-1" aria-hidden="true"{zoom_attr}>{thumb}</a>
   <div class="cardbody">
     <div class="cardhead">
       <div class="titlerow">{_badge(e["tier"])}{fb}
         <h2><a href="/events/{e['id']}">#{e['id']} {html.escape(e['name'])}</a></h2>
       </div>
-      <div class="score">{score:.0f}<small> /100</small></div>
+      <div class="score">{_score_html}<small> /100</small></div>
     </div>
     {_time_html}
     <div class="bar" role="progressbar" aria-label="Score" aria-valuemin="0" aria-valuemax="100"
-         aria-valuenow="{bar_w:.0f}" aria-valuetext="{score:.0f} of 100"><div style="width:{bar_w:.0f}%"></div></div>
+         aria-valuenow="{bar_w:.0f}" aria-valuetext="{_bar_text}"><div style="width:{bar_w:.0f}%"></div></div>
     <ul class="reasons">{reasons}</ul>
   </div>
 </article>""")
@@ -1755,8 +1762,34 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             f'<b>{counts.get("unanalysed", 0)}</b></a>'
             if counts.get("unanalysed", 0) else ""
         )
-        _next_unreviewed = next(
-            (e for e in filtered if not e.get("latest_feedback")), None)
+        # While analysis is still running, make the analysed-first
+        # priority unmissable (banner below) and keep Next Unreviewed on
+        # analysed events — pending clips have no score/moments to judge
+        # by yet. The banner vanishes by itself once everything is done.
+        _pending_count = counts.get("unanalysed", 0)
+        _pending_banner_html = ""
+        if _pending_count:
+            if analysed == "1":
+                _pending_banner_html = (
+                    f'<div class="pendingbanner"><strong>Showing analysed events only</strong> — '
+                    f'{_pending_count} event(s) still analysing are hidden. '
+                    f'<a href="/">Show everything</a></div>')
+            elif tier == "unanalysed":
+                _pending_banner_html = (
+                    f'<div class="pendingbanner"><strong>You are viewing events still being '
+                    f'analysed</strong> — no scores or moments yet. '
+                    f'<a href="/?analysed=1">Review analysed events first →</a></div>')
+            else:
+                _pending_banner_html = (
+                    f'<div class="pendingbanner"><strong>Analysis still running: '
+                    f'{_pending_count} event(s) not yet analysed.</strong> '
+                    f'Review the analysed events first — unanalysed clips have no score, '
+                    f'reasons, or moments yet. '
+                    f'<a href="/?analysed=1">Review analysed only →</a></div>')
+        _next_unreviewed = (
+            next((e for e in filtered
+                  if not e.get("latest_feedback") and e["tier"] != "unanalysed"), None)
+            or next((e for e in filtered if not e.get("latest_feedback")), None))
         _next_unreviewed_html = ""
         if _next_unreviewed is not None:
             _next_unreviewed_html = (
@@ -1867,6 +1900,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <a class="nextbtn facelink" href="/faces">Face Enrollment</a>
   </div>
   {_next_unreviewed_html}
+  {_pending_banner_html}
   <div class="stats">
     <span class="stat">{len(events)} events</span>
     <a class="stat" href="/?tier=review">Review <b>{counts.get('review', 0)}</b></a>
