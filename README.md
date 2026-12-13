@@ -99,7 +99,7 @@ review, label and retention, step by step.
 > labelled** — 75 boring, 11 somewhat interesting, 9 interesting,
 > 1 very interesting, with no interesting event hiding below the REVIEW
 > tier. 82 routine events sit in the restorable 30-day trash; 14 kept
-> (family, exemplars, genuine-concern). Next gate is scoring
+> (family, teaching examples, genuine-concern). Next gate is scoring
 > recalibration from that labelled set (vehicle-pass proximity was
 > demoted in PR #32; re-analyse to measure the shift) — validate recall
 > on your own footage before trusting the "likely boring" tier.
@@ -108,12 +108,11 @@ review, label and retention, step by step.
 workflow above is real and daily-usable on my own library — but the project
 can definitely use more review, testing, work, and polish. I'm particularly
 interested in more video analysis development: better per-camera features,
-scoring, and calibration from labelled footage. Collaboration is welcome:
-fork, branch, and send a PR (see Development below) — I remain the
-maintainer and final reviewer/merger. The 60-second demo above is the
-easiest way to experiment without real footage, and for analysis changes
-please validate against labelled data where you can (see
-[docs/VALIDATION.md](docs/VALIDATION.md)).
+scoring, and calibration from labelled footage. Collaboration is very
+welcome: fork, branch, and send a PR (see Development below) — the
+60-second demo above is the easiest way to experiment without real footage,
+and for analysis changes please validate against labelled data where you
+can (see [docs/VALIDATION.md](docs/VALIDATION.md)).
 
 ## 60-second demo
 

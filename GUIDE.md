@@ -39,7 +39,7 @@ them by scrubbing six angles at 1×.
 | Playback | Native player per clip | Merged continuous timeline per angle, 1×/2×/4×, segment + moment jumps |
 | Encrypted clips (2026.20+) | Web viewer, one file at a time | Batch decrypt locally, then browse the whole library |
 | Judgement | None — you watch everything or nothing | Interest × concern labels per event (optionally per angle) that calibrate future ranking |
-| Retention | Car deletes oldest when the stick fills | Keep only super-interesting / genuine-concern / guidance-exemplar footage; routine events go to a restorable 30-day trash |
+| Retention | Car deletes oldest when the stick fills | Keep only super-interesting / genuine-concern / teaching-example footage; routine events go to a restorable 30-day trash |
 | Where | In the car / phone (some features need Premium Connectivity) | Your computer, big screen, offline, forever |
 
 They're complementary: keep Tesla alerts/live view for immediacy, and use
@@ -276,8 +276,8 @@ Judge the **whole event** (Camera = Whole event, the default):
   top-moment **Family** button presets exactly that in one click;
   use Boring + Family only for a routine arrival you want marked as yours
   without the interest. Family-tagged events double as familiar-face
-  calibration exemplars (bulk-protected until the pattern has ≥3 labelled
-  examples, like other guidance patterns).
+  teaching examples (bulk-protected until the pattern has ≥3 labelled
+  examples, like other teaching patterns).
 
 Add a short note (“cat in right repeater”, “owner cleaning”, “biker — low threat”). Notes and labels are the calibration dataset.
 
@@ -306,7 +306,7 @@ Use the door tags to separate the two geometry cases:
 
 - **Possible ding** — an adjacent door opens toward your car but the
   angle/resolution cannot confirm or deny contact. Pair with
-  Concern = Medium. Bulk-protected as a guidance exemplar until that
+  Concern = Medium. Bulk-protected as a teaching example until that
   pattern has ≥3 labelled examples. Watching the clip again cannot
   resolve it, and it does not mean going to inspect the car — the tag
   simply preserves the uncertainty (and, via medium concern, the footage)
@@ -316,7 +316,7 @@ Use the door tags to separate the two geometry cases:
   confidence.
 - **Definite ding** — contact is actually visible (door edge meets your
   panel, sync jolt). Pair with Concern = High. This is evidence footage:
-  never bulk-removed, and the gold-standard exemplar any future ding
+  never bulk-removed, and the gold-standard teaching example any future ding
   detector must validate against.
 
 Future detection work (e.g. synchronised same-side frame spikes in the
@@ -327,11 +327,11 @@ ding-detector ahead of labelled examples.
 Owner/family recognition is a possible later phase, not current scope
 (no face recognition is performed today). If a feasibility spike shows
 faces are usable at Sentry-camera resolution, one or two clearest owner
-exemplars — face visible, close to camera — would be retained as
+examples — face visible, close to camera — would be retained as
 enrolment/validation material, templates stored only locally and only
 for consenting household members. A non-match would never be treated as
 evidence of threat (unknown people are usually innocent). Until that
-spike, one canonical owner exemplar is enough; the rest can be removed
+spike, one canonical owner example is enough; the rest can be removed
 after review, with labels/metrics retained.
 
 ### 6.4 Community calibration — crowdsourced tagging, privacy first
@@ -357,7 +357,7 @@ anonymized records improve door-ding signatures, novelty handling and
 erratic-behaviour detection for everyone, while identity (if it ever
 exists) stays on each owner's own machine. Retention follows the same rule
 for every contributor: keep pixels only for super-interesting, genuine-concern,
-or guidance-exemplar footage (label/score disagreements, novel subjects,
+or teaching-example footage (label/score disagreements, novel subjects,
 possible dings) until its pattern is redundant (≥3 labelled examples), then
 remove to trash — the retained label/metric record is the contribution.
 
@@ -460,10 +460,10 @@ to spare and consent (step 7) is sorted:
 
 ## 7. Retention: save almost nothing, safely
 
-Intended long-term rule: **keep footage only if it is very interesting, a genuine concern, or a guidance exemplar** (a label/score disagreement or novel subject that teaches the filters — protected from *bulk* removal until its pattern has ≥3 labelled examples, then it retires like the rest).
+Intended long-term rule: **keep footage only if it is very interesting, a genuine concern, or a teaching example** (a label/score disagreement or novel subject that teaches the filters — protected from *bulk* removal until its pattern has ≥3 labelled examples, then it retires like the rest).
 
 - **“Remove footage (keep my label)”** on an event: records nothing new — your saved Interest/Concern labels stay as-is — and moves the library copy to `trash/` for 30 days. Restorable from the event’s tombstone page or `restore-event`. The stick original is never touched.
-- **Queue bulk button** removes every *labelled* routine event (concern none/low, below very-interesting, non-exemplar) in one go. Unlabelled events are never bulk-removed — skim first, delete second.
+- **Queue bulk button** removes every *labelled* routine event (concern none/low, below very-interesting, not a teaching example) in one go. Unlabelled events are never bulk-removed — skim first, delete second.
 - After trash purge the raw pixels are gone, but labels, scores, per-camera aggregates and stored motion/detection series remain in the DB — that retained data is what future filter tuning runs on. Deletion therefore does not “un-train” anything; it only spends a pixel example whose lesson is already captured.
 - CLI equivalents: `remove-event`, `restore-event`, `purge-trash --days 30`.
 
@@ -522,7 +522,7 @@ force-push). Run the suite locally first:
 - **Segment** — one 1-minute file for one camera.
 - **Moment** — a time window with big frame change or a close person, offered as a jump target.
 - **Interest / Concern** — your two labelling axes (§6.3). Interest ≠ threat.
-- **Guidance exemplar** — a labelled event whose pattern (label/score disagreement or novel subject) still teaches the filters; bulk-protected until redundant (≥3 labelled examples of its pattern).
+- **Teaching example** — a labelled event whose pattern (label/score disagreement or novel subject) still teaches the filters; bulk-protected until redundant (≥3 labelled examples of its pattern).
 - **Trash** — 30-day restorable holding area for removed library footage.
 - **Repeater camera (Left/Right repeater)** — Tesla’s front-fender side camera, looking *rearward* along the car’s side (the blind-spot view). Tesla clip-view lists sometimes call these simply Left/Right.
 - **Pillar camera (Left/Right pillar)** — the B-pillar camera between the doors, looking *forward* along the doors — the angle that shows neighbouring door swings and possible dings.

@@ -723,6 +723,11 @@ class TestWebUi(unittest.TestCase):
         )
         self.assertEqual(r.status_code, 200)  # redirect followed to detail page
         self.assertIn("neighbour again", r.text)
+        # Boring verdict on a REVIEW-scored event is a label/score
+        # disagreement: badged in plain words as a teaching example.
+        self.assertIn("Teaching example:", r.text)
+        self.assertIn(">Teaching example<", self.client.get("/").text)
+        self.assertNotIn("Guidance exemplar", r.text)
 
         with db.connect(db.default_db_path(self.library)) as conn:
             rows = conn.execute(
@@ -1033,7 +1038,7 @@ class TestWebUi(unittest.TestCase):
                     "has_whole_event_feedback": whole, "tier": tier, "tags": tags or [],
                     "metrics": {"detector": {"counts_by_label": counts or {}}}}
 
-        # Guidance exemplars: disagreement cases and novel subjects.
+        # Teaching examples: disagreement cases and novel subjects.
         self.assertTrue(_is_guidance_exemplar(ev("somewhat_interesting", "likely_boring")))
         self.assertTrue(_is_guidance_exemplar(ev("boring", "review")))
         self.assertTrue(_is_guidance_exemplar(ev("interesting", "review", {"dog": 12})))
@@ -1060,7 +1065,7 @@ class TestWebUi(unittest.TestCase):
         wife_ev["feedback"] = [{"tag": "door_no_risk",
                                 "note": "My wife leaves my vehicle and loiters"}]
         self.assertIn("owner_activity", _guidance_patterns(wife_ev))
-        # Guidance exemplars are bulk-protected until their pattern is
+        # Teaching examples are bulk-protected until their pattern is
         # redundant (>=3 labelled examples of each pattern they carry);
         # unrelated routine labels do not retire them.
         exemplar = ev("somewhat_interesting", "likely_boring", {"dog": 4})

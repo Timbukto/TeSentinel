@@ -873,7 +873,7 @@ def _guidance_patterns(e: dict[str, Any]) -> set[str]:
 
 
 def _guidance_reasons(e: dict[str, Any]) -> list[str]:
-    """Why an event is a guidance exemplar (empty list = not one)."""
+    """Why an event is a teaching example (empty list = not one)."""
     verdict = e.get("latest_feedback")
     patterns = _guidance_patterns(e)
     reasons: list[str] = []
@@ -893,15 +893,15 @@ def _guidance_reasons(e: dict[str, Any]) -> list[str]:
     if "definite_ding" in patterns:
         reasons.append("confirmed door contact visible in footage")
     if "family" in patterns:
-        reasons.append("family in frame — familiar-face calibration exemplar")
+        reasons.append("family in frame — familiar-face teaching example")
     if "owner_activity" in patterns:
         reasons.append("owner activity (washing/loading) judged as-if-stranger "
-                       "— keep as exemplar until owner-context handling exists")
+                       "— keep as a teaching example until owner-context handling exists")
     return reasons
 
 
 def _is_guidance_exemplar(e: dict[str, Any]) -> bool:
-    """Labelled footage worth keeping (for now) as detection-calibration exemplars:
+    """Labelled footage worth keeping (for now) as teaching examples for detection calibration:
     human/score disagreement, or a novel subject class (animal/bike) in an
     event the user found at least somewhat interesting. Bulk removal skips
     these; explicit single-event removal remains the owner's choice."""
@@ -910,9 +910,9 @@ def _is_guidance_exemplar(e: dict[str, Any]) -> bool:
 
 def _bulk_eligible(e: dict[str, Any], labelled_events: list[dict[str, Any]]) -> bool:
     """Retention rule for bulk removal: labelled, concern none/low, below
-    very-interesting — and guidance exemplars only once their pattern is
+    very-interesting — and teaching examples only once their pattern is
     redundant (>=3 labelled events share each pattern they exemplify).
-    Routine labels alone never retire an exemplar from a novel pattern."""
+    Routine labels alone never retire a teaching example from a novel pattern."""
     if not e.get("latest_feedback"):
         return False
     if not e.get("has_whole_event_feedback"):
@@ -1690,7 +1690,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             _greasons = _guidance_reasons(e)
             if _greasons:
                 fb += (f'<span class="badge guidance" '
-                       f'title="{html.escape("; ".join(_greasons))}">Guidance exemplar</span>')
+                       f'title="{html.escape("; ".join(_greasons))}">Teaching example</span>')
             if _is_reanalysed(e) and not _migration_complete(events):
                 fb += '<span class="badge reanalysed">Re-analysed</span>'
             if _is_violent(e):
@@ -1745,7 +1745,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             bulk_html = (
                 '<form class="bulkrow" method="post" action="/remove-eligible" '
                 f"onsubmit=\"return confirm('Remove {len(eligible)} labelled routine events to trash? "
-                "Very-interesting, medium/high-concern, guidance-exemplar and unlabelled events are kept.')\">"
+                "Very-interesting, medium/high-concern, teaching-example and unlabelled events are kept.')\">"
                 f'<button type="submit" class="dangerbtn">Remove {len(eligible)} Labelled Routine Events</button></form>'
             )
         reanalysed_stat_html = (
@@ -2592,7 +2592,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             )
         _greasons = _guidance_reasons(event)
         guidance_html = (
-            '<p class="hint"><strong>Guidance exemplar:</strong> '
+            '<p class="hint"><strong>Teaching example:</strong> '
             + html.escape("; ".join(_greasons)) + '.</p>'
             if _greasons else ""
         )
@@ -3005,7 +3005,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     @app.post("/remove-eligible")
     def post_remove_eligible():
         # Bulk retention rule: keep pixels only for very-interesting,
-        # medium/high-concern, unlabelled, and guidance-exemplar events
+        # medium/high-concern, unlabelled, and teaching-example events
         # whose pattern isn't yet redundant (>=3 labelled examples).
         # Everything else labelled routine goes to trash; data stays in DB.
         _events = lib.load_all()
