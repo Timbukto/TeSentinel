@@ -196,7 +196,7 @@ class TestWebUi(unittest.TestCase):
         # dropdown (never orphaned/wrapped unpredictably on narrow cards).
         self.assertIn(".tag-form button{flex:none;margin-left:auto}", faces_page)
         self.assertNotIn("Tag named", faces_page)
-        self.assertIn("name optional", faces_page)
+        self.assertIn("name is optional", faces_page)
         self.assertIn("Tag Enrollment Faces", faces_page)
         self.client.post("/faces/tag",
                          data={"key": "spike_crops/crop_one.jpg", "person": "not_us"})
@@ -231,13 +231,14 @@ class TestWebUi(unittest.TestCase):
         self.assertEqual(faces.selection_counts(self.library)["daughter"], 1)
         # Configuration lives on enrollment photo cards only (never crops):
         # exactly one form here (the tagged daughter photo). There is no
-        # separate Family section duplicating the enrollment photos — just
-        # the slim add/remove strip above the grid.
+        # Family section or add/remove strip duplicating the photos —
+        # persons are established by tagging enrollment photos.
         faces_page = self.client.get("/faces").text
         self.assertNotIn("<h2>Family</h2>", faces_page)
         self.assertNotIn('class="portrait-thumb"', faces_page)
-        self.assertIn('id="familyPanel"', faces_page)
-        self.assertIn("New person — name optional", faces_page)
+        self.assertNotIn('id="familyPanel"', faces_page)
+        self.assertNotIn("New person — name optional", faces_page)
+        self.assertIn('value="__new__"', faces_page)
         self.assertEqual(faces_page.count('class="person-details-form"'), 1)
         self.assertIn("Minor (under 18)", faces_page)
         self.assertNotIn('class="birthmonth-form"', faces_page)
@@ -280,36 +281,46 @@ class TestWebUi(unittest.TestCase):
         (photos / "r1.jpg").write_bytes(b"r1")
         (photos / "r2.jpg").write_bytes(b"r2")
 
-        # Minimum-info roster: name optional, duplicates auto-numbered.
-        r = self.client.post("/faces/person-add",
-                             headers={"Accept": "application/json"},
-                             data={"person_name": ""})
-        self.assertEqual(r.status_code, 200)
-        slugs = [p["person"] for p in r.json()["persons"]]
-        self.assertIn("family_member", slugs)
-        r = self.client.post("/faces/person-add",
-                             headers={"Accept": "application/json"},
-                             data={"person_name": "Ruby"})
-        self.assertIn("ruby", [p["person"] for p in r.json()["persons"]])
-        r = self.client.post("/faces/person-add",
-                             headers={"Accept": "application/json"},
-                             data={"person_name": "Ruby"})
-        self.assertIn("ruby_2", [p["person"] for p in r.json()["persons"]])
-
-        # Tagging returns fresh panel HTML so the top updates in place.
+        # Persons are established by tagging enrollment photos: there is
+        # no add/remove strip. "+ New person" on a photo creates the next
+        # numbered slot at tag time (name optional, filled in afterwards
+        # on the photo's own configuration form).
         r = self.client.post("/faces/tag", headers={"Accept": "application/json"},
-                             data={"key": "photos/r1.jpg", "person": "ruby"})
+                             data={"key": "photos/r2.jpg", "person": "__new__"})
         self.assertEqual(r.status_code, 200)
-        self.assertIn('value="ruby"', r.json()["family_panel_html"])
-        self.assertEqual(r.json()["label"], "Ruby")
+        self.assertEqual(r.json()["person"], "family_member")
+        self.assertEqual(r.json()["label"], "Family member")
+        self.assertIn("family_member",
+                      [p["person"] for p in r.json()["persons"]])
+        self.assertIn('value="family_member"',
+                      r.json()["photo_configs"]["photos/r2.jpg"])
+        # ...but never from a footage crop.
+        crops = self.library / "face_enrollment" / "spike_crops"
+        crops.mkdir(parents=True, exist_ok=True)
+        (crops / "c1.jpg").write_bytes(b"c1")
+        r = self.client.post("/faces/tag",
+                             data={"key": "spike_crops/c1.jpg", "person": "__new__"})
+        self.assertEqual(r.status_code, 400)
+
+        # Name that slot on its photo (family_member -> Ruby).
+        r = self.client.post("/faces/person-details",
+                             headers={"Accept": "application/json"},
+                             data={"person": "family_member",
+                                   "person_name": "Ruby",
+                                   "minor_present": "1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("ruby", [p["person"] for p in r.json()["persons"]])
+        sel = faces.load_selections(self.library)["photos/r2.jpg"]
+        self.assertEqual(sel["person"], "ruby")
+        self.assertEqual(sel["label"], "Ruby")
 
         # Daughter (nameless preset) with birth month -> minor config.
         self.client.post("/faces/tag", data={
-            "key": "photos/r2.jpg", "person": "daughter",
+            "key": "photos/r1.jpg", "person": "daughter",
             "birth_year_month": "2018-06"})
 
-        # Rename at the top (Daughter -> Hailey) updates the tagged photo,
-        # its label and config, and the returned panel/dropdown payload.
+        # Rename on the photo (Daughter -> Hailey) updates the tagged
+        # photo, its label and config, and the returned dropdown payload.
         r = self.client.post("/faces/person-details",
                              headers={"Accept": "application/json"},
                              data={"person": "daughter",
@@ -321,18 +332,17 @@ class TestWebUi(unittest.TestCase):
         slugs = [p["person"] for p in payload["persons"]]
         self.assertIn("hailey", slugs)
         self.assertNotIn("daughter", slugs)
-        self.assertIn('value="hailey"', payload["family_panel_html"])
         self.assertTrue(payload["minor"])
-        sel = faces.load_selections(self.library)["photos/r2.jpg"]
+        sel = faces.load_selections(self.library)["photos/r1.jpg"]
         self.assertEqual(sel["person"], "hailey")
         self.assertEqual(sel["label"], "Hailey")
         self.assertEqual(sel["adult_from"], "2036-06")
         self.assertIn('value="hailey" selected',
                       self.client.get("/faces").text)
-        # Configuration sits on the enrollment photo (r2) itself...
-        self.assertIn('value="hailey"', r.json()["photo_configs"]["photos/r2.jpg"])
+        # Configuration sits on the enrollment photo itself...
+        self.assertIn('value="hailey"', r.json()["photo_configs"]["photos/r1.jpg"])
         self.assertIn("Name (optional)",
-                      r.json()["photo_configs"]["photos/r2.jpg"])
+                      r.json()["photo_configs"]["photos/r1.jpg"])
 
         # Renaming onto an existing member needs explicit merge confirmation.
         r = self.client.post("/faces/person-details",
@@ -348,8 +358,11 @@ class TestWebUi(unittest.TestCase):
                                    "merge": "1",
                                    "birth_year_month": "2018-06"})
         self.assertEqual(r.status_code, 200)
-        sel = faces.load_selections(self.library)["photos/r2.jpg"]
+        sel = faces.load_selections(self.library)["photos/r1.jpg"]
         self.assertEqual(sel["person"], "ruby")
+        # The merged person now has both enrollment photos tagged to them.
+        sel2 = faces.load_selections(self.library)["photos/r2.jpg"]
+        self.assertEqual(sel2["person"], "ruby")
 
         # Un-minoring needs the adult consent confirmation...
         r = self.client.post("/faces/person-details",
@@ -366,7 +379,7 @@ class TestWebUi(unittest.TestCase):
         self.assertIn("consent_override_at", sel)
         self.assertFalse(sel["minor_at_enrollment"])
 
-        # Remove untags everything and drops the roster row/panel entry.
+        # Remove (API) untags everything and drops the slot everywhere.
         r = self.client.post("/faces/person-remove",
                              headers={"Accept": "application/json"},
                              data={"person": "ruby"})

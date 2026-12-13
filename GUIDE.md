@@ -380,14 +380,16 @@ deletes the footage-crop copy. Unconsumed “Not like us” tags expire after
 30 days and their crops are purged with them. Enrolled family templates,
 by contrast, are built only from photos of people who consented to be
 enrolled in that library, and can be withdrawn the same way. Family setup
-needs almost nothing: tag an enrollment photo to a person (a name is
-optional — unnamed members and duplicate slots are auto-numbered), and for
-under-18s only, tick **Minor** on their enrollment photo and add their
-birth month/year (never the exact day — only the derived month they turn
-18 is stored); everyone else is a consenting adult. Configuration never
-appears on footage-crop cards, and there is no separate Family section —
-the enrollment photos are the family setup. Renaming a person updates all
-their tagged photos in place. At the start of that month the enrollment is dropped
+needs almost nothing and no separate roster UI: people are established by
+tagging enrollment photos (a name is optional — **+ New person** on a photo
+creates the next auto-numbered slot, and preset roles cover a fresh
+library). One slot can tag any number of that person's enrollment photos
+and crops. For under-18s only, tick **Minor** on their enrollment photo and
+add their birth month/year (never the exact day — only the derived month
+they turn 18 is stored); everyone else is a consenting adult.
+Configuration never appears on footage-crop cards. Renaming a person on
+their photo updates all their tagged photos in place; untagging a person's
+last photo removes them from the dropdowns. At the start of that month the enrollment is dropped
 automatically unless an 18+ consent override — that person's own adult
 consent to stay enrolled — has been recorded. (California
 note: CCPA duties attach to covered *businesses*; biometric processing

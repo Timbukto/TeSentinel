@@ -104,24 +104,17 @@ h3{font-size:15px}
 .brandlogo{width:44px;height:44px;flex:none}
 .brandrow h1{margin:2px 0 0}
 .facelink{margin-left:auto}
-.person-details-form{display:flex;gap:14px 16px;flex-wrap:wrap;align-items:center;margin:10px 0}
-.person-details-form label{display:inline-flex;gap:6px;align-items:center}
-.person-remove-form{flex:none}
-.remove-person{background:none;border:1px solid var(--line);border-radius:6px;color:var(--mut);padding:6px 10px;cursor:pointer}
-.remove-person:hover{color:#fca5a5;border-color:#7f1d1d}
-.person-add-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
-.person-add-form input{max-width:220px}
+.person-details-form{display:grid;grid-template-columns:1fr;gap:8px;margin:4px 0}
+.person-details-form label{display:flex;flex-direction:column;gap:4px;min-width:0}
+.person-details-form label:has(>input[type="checkbox"]){flex-direction:row;align-items:center}
+.person-details-form input[type="text"],.person-details-form input[type="month"]{width:100%;box-sizing:border-box;min-width:0}
 .facecard select{max-width:100%}
 .tag-form{gap:6px}
 .tag-form label{flex:1 1 100%;min-width:0;display:flex;align-items:center;gap:6px}
 .tag-form select{flex:1 1 auto;min-width:0;width:100%}
 .tag-form button{flex:none;margin-left:auto}
-.familystrip{display:flex;gap:10px 22px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
-.familystrip .person-add-form{margin:0}
-.familystrip .person-remove-form{display:flex;gap:8px;align-items:center}
 .portrait-config{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
 .portrait-config:empty{display:none}
-.facecard .person-details-form{margin:4px 0}
 .birthopt[hidden],.consentopt[hidden]{display:none!important}
 .nextbtn{display:inline-block;padding:10px 14px;border:1px solid var(--amber);border-radius:6px;color:var(--ink);text-decoration:none;font-weight:700;background:var(--panel2)}
 .nextbtn:hover{background:#2a2113}
@@ -434,6 +427,9 @@ document.querySelectorAll('.facecard form').forEach(form=>{
       if(badge){ badge.textContent=d.label||'Untagged'; badge.className='badge facebadge '+(d.person?'fb-interesting':'fb-unsure'); }
 
       if(d.family_panel_html||d.persons) applyFamilyResponse(d);
+      // "+ New person" created a slot server-side: point this dropdown at it.
+      const selEl=card.querySelector('select[name="person"]');
+      if(selEl&&d.person){ selEl.value=d.person; if(d.persons) syncCardBadges(d.persons); }
       const countsEl=document.getElementById('facecounts');
       if(countsEl&&d.counts){
         countsEl.textContent=Object.entries(d.counts)
@@ -459,6 +455,7 @@ function rebuildTagSelects(persons){
     const add=(v,t)=>{ const o=document.createElement('option'); o.value=v; o.textContent=t; sel.appendChild(o); };
     add('','Untagged');
     persons.forEach(p=>add(p.person,p.label));
+    if(sel.dataset.source==='photo') add('__new__','+ New person');
     if(sel.dataset.source!=='photo') add('not_us','Not like us');
     sel.value=(cur===''||cur==='not_us'||persons.some(p=>p.person===cur))?cur:'';
   });
@@ -489,7 +486,6 @@ function applyFamilyResponse(d){
     });
   }
   if(typeof bindPersonDetails==='function') bindPersonDetails();
-  if(typeof bindFamilyForms==='function') bindFamilyForms();
   const countsEl=document.getElementById('facecounts');
   if(countsEl&&d.counts){
     countsEl.textContent=Object.entries(d.counts)
@@ -625,36 +621,6 @@ document.querySelectorAll('.person-details-form').forEach(form=>{
 });
 }
 bindPersonDetails();
-function bindFamilyForms(){
-  document.querySelectorAll('.person-add-form').forEach(form=>{
-    if(form.dataset.bound) return;
-    form.dataset.bound='1';
-    form.addEventListener('submit', async ev=>{
-      ev.preventDefault();
-      try{
-        const r=await fetch(form.getAttribute('action'),{method:'POST',body:new FormData(form),headers:{'Accept':'application/json'}});
-        if(!r.ok) throw new Error('add failed: '+r.status);
-        applyFamilyResponse(await r.json());
-      }catch(e){ form.submit(); }
-    });
-  });
-  document.querySelectorAll('.person-remove-form').forEach(form=>{
-    if(form.dataset.bound) return;
-    form.dataset.bound='1';
-    form.addEventListener('submit', async ev=>{
-      ev.preventDefault();
-      const sel=form.querySelector('select[name="person"]');
-      const who=form.dataset.label||(sel&&sel.selectedIndex>=0?sel.options[sel.selectedIndex].textContent:'this person');
-      if(!confirm('Remove '+who+' from the family? Their tagged photos become untagged.')) return;
-      try{
-        const r=await fetch(form.getAttribute('action'),{method:'POST',body:new FormData(form),headers:{'Accept':'application/json'}});
-        if(!r.ok) throw new Error('remove failed: '+r.status);
-        applyFamilyResponse(await r.json());
-      }catch(e){ form.submit(); }
-    });
-  });
-}
-bindFamilyForms();
 """
 
 
@@ -1890,30 +1856,14 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         return configs
 
     def _family_panel_html() -> str:
-        """Slim add/remove strip above Enrollment photos (no index section).
+        """No panel: persons are established by tagging enrollment photos.
 
-        The enrollment photo cards themselves show each person, their
-        count is in the header line, and configuration lives on those
-        cards — a separate Family section only duplicated them. This
-        strip (id kept for in-place JS refresh) just creates/removes
-        slots; names are optional and duplicates auto-number.
+        The add/remove strip had no point once tagging a photo creates
+        the slot (preset fallback on a fresh library, "+ New person" on
+        an enrollment photo for another slot) and untagging its photos
+        dissolves it. Kept as an empty payload field for the JS bridge.
         """
-        persons = faces.known_persons(lib.library)
-        options = "".join(
-            f'<option value="{html.escape(p["person"], quote=True)}">'
-            f'{html.escape(p["label"])}</option>' for p in persons)
-        remove_form = f"""
-  <form method="post" action="/faces/person-remove" class="person-remove-form">
-    <label>Remove <select name="person">{options}</select></label>
-    <button type="submit" class="remove-person">Remove</button>
-  </form>""" if persons else ""
-        return f"""<div id="familyPanel" class="familystrip">
-  <form method="post" action="/faces/person-add" class="person-add-form">
-    <label>New person — name optional <input type="text" name="person_name" placeholder="e.g. Ruby (optional)" maxlength="40"></label>
-    <button type="submit">Add</button>
-  </form>{remove_form}
-</div>
-"""
+        return ""
 
     def _face_counts_labels() -> tuple[dict[str, int], dict[str, str]]:
         raw = faces.selection_counts(lib.library)
@@ -1978,6 +1928,9 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             _not_us_option = "" if img["source"] == "photo" else (
                 f'<option value="not_us"'
                 f'{" selected" if person == "not_us" else ""}>Not like us</option>')
+            # New slots are created from enrollment photos only.
+            _new_option = ('<option value="__new__">+ New person</option>'
+                           if img["source"] == "photo" else "")
             # Configuration lives on enrollment photo cards only (never
             # crops): shown when this photo is tagged to a family person.
             _config_html = ""
@@ -1994,7 +1947,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <input type="hidden" name="key" value="{html.escape(img['key'])}">
     <label>Tag as <select name="person" data-source="{html.escape(img['source'], quote=True)}">
       <option value=""{" selected" if not person else ""}>Untagged</option>
-      {options}{_not_us_option}
+      {options}{_new_option}{_not_us_option}
     </select></label>
     <button type="submit">Save</button>
   </form>
@@ -2012,8 +1965,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             sections += f'<h2>Footage crops</h2><div class="facegrid">{"".join(crop_cards)}</div>'
         grid = sections or ('<p>No enrollment images yet. Run a face spike survey, or drop '
                             'photos into the folder above and refresh.</p>')
-        # Slim add/remove strip (no separate Family section — it duplicated
-        # the enrollment photos); configuration sits on those photo cards.
+        # No panel/strip: persons are established by tagging enrollment
+        # photos; configuration sits on those photo cards.
         person_panel_html = _family_panel_html()
         body = f"""
 <p class="back"><a href="/">← Queue</a></p>
@@ -2021,7 +1974,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <p class="eyebrow">Local only · never shared</p>
   <h1>Tag Enrollment Faces</h1>
   <p class="sub">Tag only the faces you care about — untagged faces are ignored.
-  Pick the person in Tag as (add a new slot above Enrollment photos if needed; a name is optional),
+  Pick the person in Tag as (on an enrollment photo, <b>+ New person</b> creates a slot; a name is optional below it),
   or <b>Not like us</b> for obvious strangers: a temporary negative-validation tag —
   no template is ever built from it, it expires after 30 days, and a validation run
   folds its score into aggregate-only statistics, then discards the crop and tag.
@@ -2063,7 +2016,16 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 if person and faces.is_expired(saved_sel):
                     person = ""  # matured today without override: now untagged
             else:
-                if person == "named":  # legacy API path (UI now uses dropdown)
+                if person == "__new__":
+                    # Persons are established by tagging an enrollment
+                    # photo: create the next numbered slot, then tag to it.
+                    if not key.startswith("photos/"):
+                        raise HTTPException(
+                            status_code=400,
+                            detail="new-person slots are created from enrollment photos")
+                    _created = faces.add_person(lib.library, "")
+                    person, label = _created["person"], _created["label"]
+                elif person == "named":  # legacy API path (UI now uses dropdown)
                     try:
                         person, label = faces.named_person(person_name)
                     except ValueError:
@@ -2122,7 +2084,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         """Enrollment-photo configuration save: rename + Minor tick + birth/consent.
 
         Renaming rewrites every tagged photo for that person (and the
-        response carries fresh strip/dropdown/photo-config HTML so the
+        response carries fresh dropdown/photo-config HTML so the
         page updates in place). ``minor_present`` distinguishes the photo
         form (Minor tick authoritative) from legacy posts (minor=None).
         """

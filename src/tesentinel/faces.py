@@ -711,16 +711,26 @@ def remove_person(library: str | Path, person: str) -> list[str]:
 def known_persons(library: str | Path) -> list[dict[str, str]]:
     """Taggable family persons [{person, label}] for dropdowns.
 
-    Roster order first, then anyone appearing in selections (photos or
-    crops), preset order breaking ties. Excludes "Not like us".
+    Established by tagged selections only: a roster slot with no tagged
+    photo/crop does not appear (untagging a person's last photo removes
+    them from dropdowns). Roster order/labels apply to established
+    persons; preset order breaks ties. Excludes "Not like us".
     """
+    selections = load_selections(library)
+    established = set()
+    for sel in selections.values():
+        person = _normalised_person(sel)
+        if person is not None and person not in TEST_ONLY_PERSONS:
+            established.add(person)
     labels: dict[str, str] = {}
     for entry in load_roster(library):
+        if entry["person"] not in established:
+            continue
         labels[entry["person"]] = str(
             entry.get("label") or PERSON_LABELS.get(entry["person"],
                                                     entry["person"]))
     roster_order = {slug: i for i, slug in enumerate(labels)}
-    for sel in load_selections(library).values():
+    for sel in selections.values():
         person = _normalised_person(sel)
         if person is None or person in TEST_ONLY_PERSONS or person in labels:
             continue
