@@ -1,12 +1,14 @@
 # TeSentinel
 
-<img src="assets/logo/logo.svg" width="84" alt="TeSentinel placeholder logo: amber shield with a T and moment dot">
+<img src="assets/logo/logo.svg" width="84" alt="TeSentinel logo: amber shield with a T and moment dot">
 
 A local review queue for Tesla Sentry/Dashcam clips pulled from the car's USB
 thumbstick. Instead of reviewing every clip of someone opening a neighbouring
 car door or walking past, this tool ranks events by how interesting they look
 and shows you a short review queue first — with reasons. **It never deletes or
 modifies your original footage.**
+
+<p align="center"><img src="assets/marketing/red-tesla-no-front-plate.jpg" width="860" alt="Red Tesla front three-quarter in a parking lot with no front license plate, captured by TeSentinel Sentry review"></p>
 
 > Unofficial community project — not affiliated with or endorsed by Tesla, Inc.
 > "Tesla" and "Sentry Mode" are trademarks of Tesla, Inc.; they are used here
@@ -48,12 +50,20 @@ Every Sentry trigger saves ~11 minutes from up to 6 cameras — and firmware
   gallery to leak, pool or misuse, and a family match only ever deprioritises
   an event — it never deletes footage, never labels a person suspicious, and
   searching by date/time always overrides it.
-- **Built to improve together:** one shared labelling taxonomy everywhere,
-  designed so anonymized feature/label records can be pooled across owners
-  to improve filters for everyone — footage, faces, plates and biometric
-  templates never leave your machine (see Guide §6.4).
-- **Local and private:** thumbstick is read-only, the web UI binds to
-  localhost only, and tokens/clips/DBs are gitignored by design.
+- **Market-day sessions handled as sessions:** a busy spot generates dozens
+  of near-identical triggers per visit. Same-spot clusters are split into
+  visits — review the arrival, the top few events in between, and the
+  departure, then bulk-label the routine rest in one click. Erratic
+  exceptions, family arrivals/departures, and marathon-long visits are
+  never bulk-labelled by default.
+- **Optional agent assist:** generate a token-budgeted screenshot pack and
+  let a vision model describe the critical moments and propose labels —
+  nothing is recorded until you approve it (see Guide §6.5).
+- **Local, private, and built to improve together:** thumbstick is
+  read-only, the web UI binds to localhost only, tokens/clips/DBs are
+  gitignored, and one shared labelling taxonomy lets anonymized
+  feature/label records improve filters for everyone — footage, faces,
+  plates and biometric templates never leave your machine (see Guide §6.4).
 
 Tesla's viewer jumps to the trigger moment — usually the least interesting
 part. This scans every angle and minute to find the moments around it.
@@ -85,11 +95,14 @@ this is the weekly triage job it was never built for.
 review, label and retention, step by step.
 
 > Status (Dec 2026): the owner's real 96-event library has been processed
-> end-to-end (decrypt → parallel GPU analysis → review). Owner labelling for
-> Phase-0 calibration is in progress, and the local face-enrollment tagging
-> page has shipped — matcher validation on owner-tagged photos is the next
-> gate. Validate recall on your own footage before trusting the
-> "likely boring" tier.
+> end-to-end (decrypt → parallel GPU analysis → review) **and fully
+> labelled** — 75 boring, 11 somewhat interesting, 9 interesting,
+> 1 very interesting, with no interesting event hiding below the REVIEW
+> tier. 82 routine events sit in the restorable 30-day trash; 14 kept
+> (family, exemplars, genuine-concern). Next gate is scoring
+> recalibration from that labelled set (vehicle-pass proximity was
+> demoted in PR #32; re-analyse to measure the shift) — validate recall
+> on your own footage before trusting the "likely boring" tier.
 
 ## 60-second demo
 
