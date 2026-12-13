@@ -58,12 +58,12 @@ Every Sentry trigger saves ~11 minutes from up to 6 cameras — and firmware
   never bulk-labelled by default.
 - **Optional agent assist:** generate a token-budgeted screenshot pack and
   let a vision model describe the critical moments and propose labels —
-  nothing is recorded until you approve it (see Guide §6.5).
+  nothing is recorded until you approve it (see [Guide §6.5](GUIDE.md#65-agent-assisted-review-optional-token-budgeted)).
 - **Local, private, and built to improve together:** thumbstick is
   read-only, the web UI binds to localhost only, tokens/clips/DBs are
   gitignored, and one shared labelling taxonomy lets anonymized
   feature/label records improve filters for everyone — footage, faces,
-  plates and biometric templates never leave your machine (see Guide §6.4).
+  plates and biometric templates never leave your machine (see [Guide §6.4](GUIDE.md#64-community-calibration--crowdsourced-tagging-privacy-first)).
 
 Tesla's viewer jumps to the trigger moment — usually the least interesting
 part. This scans every angle and minute to find the moments around it.
@@ -120,7 +120,7 @@ sudden background burst), runs the full pipeline, and writes
 ## Real footage in 3 commands
 
 ```powershell
-# 1. Decrypt 2026.20+ clips first if needed (Guide §4) — plain clips skip this.
+# 1. Decrypt 2026.20+ clips first if needed ([Guide §4](GUIDE.md#4-decrypt-202620-clips-locally-in-batch)) — plain clips skip this.
 .\.venv\Scripts\python -m tesentinel decrypt `
     --source "<USB>:\TeslaCam\EncryptedClips\SentryClips" --output <staging>
 
@@ -215,7 +215,7 @@ Details and the gap-deadline formula: [GUIDE.md §8](GUIDE.md#8-storage-planning
   frames (which may include family faces) leave your machine under that
   provider’s terms — get informed consent from the adults depicted first
   (guardian decision for minors), prefer a local agent, and never include
-  enrollment photos in a pack. See Guide §6.5.
+  enrollment photos in a pack. See [Guide §6.5](GUIDE.md#65-agent-assisted-review-optional-token-budgeted).
 
 ## Honest limitations
 
