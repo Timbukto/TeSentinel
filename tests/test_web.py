@@ -173,6 +173,14 @@ class TestWebUi(unittest.TestCase):
         # "unsure" posts alias to "not_us", and untagged faces are ignored.
         faces_page = self.client.get("/faces").text
         self.assertIn("Not like us", faces_page)
+        # "Not like us" is for footage crops only — enrollment photo
+        # dropdowns never offer it.
+        _photo_card = faces_page.split(
+            'data-key="photos/visa_you.jpg"', 1)[1].split("</figure>", 1)[0]
+        self.assertNotIn('value="not_us"', _photo_card)
+        _crop_card = faces_page.split(
+            'data-key="spike_crops/crop_one.jpg"', 1)[1].split("</figure>", 1)[0]
+        self.assertIn('value="not_us"', _crop_card)
         self.assertNotIn('value="unsure"', faces_page)
         self.assertNotIn("Not familiar", faces_page)
         # Photos lead the page, footage crops follow under their own heading.
@@ -219,11 +227,14 @@ class TestWebUi(unittest.TestCase):
         self.assertNotIn("birth_date", sel)
         self.assertEqual(faces.selection_counts(self.library)["daughter"], 1)
         # Configuration lives on enrollment photo cards only (never crops):
-        # exactly one form here (the tagged daughter photo); the top Family
-        # panel is a thumbnail index with no config inputs of its own.
+        # exactly one form here (the tagged daughter photo). There is no
+        # separate Family section duplicating the enrollment photos — just
+        # the slim add/remove strip above the grid.
         faces_page = self.client.get("/faces").text
-        self.assertIn("<h2>Family</h2>", faces_page)
+        self.assertNotIn("<h2>Family</h2>", faces_page)
+        self.assertNotIn('class="portrait-thumb"', faces_page)
         self.assertIn('id="familyPanel"', faces_page)
+        self.assertIn("New person — name optional", faces_page)
         self.assertEqual(faces_page.count('class="person-details-form"'), 1)
         self.assertIn("Minor (under 18)", faces_page)
         self.assertNotIn('class="birthmonth-form"', faces_page)

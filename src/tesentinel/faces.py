@@ -596,8 +596,8 @@ def add_person(library: str | Path, name: str) -> dict[str, Any]:
 
     A blank name adds an unnamed slot (``family_member``); a name already
     in use adds the next numbered slot (``daughter`` -> ``daughter_2``,
-    labelled "Daughter 2") instead of colliding — two daughters need no
-    real names stored to stay distinct. Returns the new person's entry.
+    labelled "Daughter 2") instead of colliding, so slots stay distinct
+    with no real names stored. Returns the new person's entry.
     """
     if (name or "").strip():
         slug, label = named_person(name)
