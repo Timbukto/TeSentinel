@@ -652,6 +652,104 @@ def _thumb_cam(e: dict[str, Any]) -> Optional[str]:
                  if c in sheets), next(iter(sheets), None))
 
 
+_FP_CACHE: dict[tuple[str, int, int], Any] = {}
+
+
+def _median_fingerprint(sheet_path: Path, aspect_w: int, aspect_h: int):
+    """Median tile of a contact sheet, downscaled — a background fingerprint
+    of the parking spot/view direction. Transient subjects median away."""
+    key = (str(sheet_path), sheet_path.stat().st_mtime_ns, sheet_path.stat().st_size)
+    if key in _FP_CACHE:
+        return _FP_CACHE[key]
+    import numpy as np
+    from PIL import Image
+
+    img = Image.open(sheet_path).convert("L")
+    tile_w = img.width // 3
+    tile_h = max(10, _sheet_tile_height(aspect_w, aspect_h))
+    cell_h = tile_h + 22
+    rows = max(1, round(img.height / cell_h))
+    tiles = []
+    for i in range(rows * 3):
+        x = (i % 3) * tile_w
+        y = (i // 3) * cell_h + 22
+        if y >= img.height:
+            break
+        h = min(tile_h, img.height - y)
+        if h < 10:
+            continue
+        tiles.append(np.asarray(
+            img.crop((x, y, x + tile_w, y + h)).resize((32, 20)), dtype=float))
+    if not tiles:
+        return None
+    fp = np.median(np.stack(tiles), axis=0) / 255.0
+    _FP_CACHE[key] = fp
+    return fp
+
+
+def _event_fingerprint(e: dict[str, Any], library: Path):
+    sheets = e.get("contact_sheets") or {}
+    cam = "front" if "front" in sheets else next(
+        (c for c in sorted(sheets, key=lambda c: (CAMERA_ORDER.get(c, 9), c))), None)
+    if not cam:
+        return None, None
+    sheet = Path(sheets[cam])
+    if not sheet.is_file():
+        return None, cam
+    f = next((x for x in e["files"] if x["camera"] == cam), None)
+    aw = int((f or {}).get("width") or 1448)
+    ah = int((f or {}).get("height") or 938)
+    try:
+        return _median_fingerprint(sheet, aw, ah), cam
+    except Exception:
+        return None, cam
+
+
+def _similar_events(events: list[dict[str, Any]], anchor: dict[str, Any],
+                    library: Path) -> list[tuple[float, dict[str, Any]]]:
+    """Other events whose front-camera median background matches the anchor's."""
+    import numpy as np
+
+    anchor_fp, anchor_cam = _event_fingerprint(anchor, library)
+    if anchor_fp is None:
+        return []
+    out: list[tuple[float, dict[str, Any]]] = []
+    for e in events:
+        if e["id"] == anchor["id"]:
+            continue
+        fp, cam = _event_fingerprint(e, library)
+        if fp is None or cam != anchor_cam:
+            continue
+        out.append((float(np.abs(anchor_fp - fp).mean()), e))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def _is_erratic(e: dict[str, Any]) -> bool:
+    """Erratic/contact-like activity guard: close person, long dwell, or a
+    violent frame change in any camera. Such events always stay for review."""
+    det = (e.get("metrics") or {}).get("detector") or {}
+    if float(det.get("max_area_fraction") or 0) >= 0.25:
+        return True
+    if int(det.get("longest_streak_samples") or 0) >= 10:
+        return True
+    for cam_metrics in ((e.get("metrics") or {}).get("cameras") or {}).values():
+        if float(cam_metrics.get("max_pct_changed") or 0) >= 60:
+            return True
+    return False
+
+
+def _eligible_similar(anchor: dict[str, Any], events: list[dict[str, Any]],
+                      library: Path) -> list[tuple[float, dict[str, Any]]]:
+    """Same-spot (distance < 0.06) unlabelled, non-erratic events that may be
+    bulk-labelled boring from the anchor's whole-event judgement."""
+    return [
+        (d, e) for d, e in _similar_events(events, anchor, library) if d < 0.06
+        and not e.get("latest_feedback")
+        and not _is_erratic(e)
+    ]
+
+
 def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str, Any]]:
     """Merge 1s-binned samples into motion/proximity windows worth reviewing.
 
@@ -1139,6 +1237,41 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             + html.escape("; ".join(_greasons)) + '.</p>'
             if _greasons else ""
         )
+        _similar = _similar_events(ordered, event, lib.library)[:8]
+        _anchor_boring = (
+            event.get("latest_feedback") == "boring"
+            and event.get("has_whole_event_feedback")
+        )
+        _eligible_list = (
+            _eligible_similar(event, ordered, lib.library) if _anchor_boring else []
+        )
+        similar_items = "".join(
+            f'<li><a href="/events/{e["id"]}">#{e["id"]} {html.escape(e["name"])}</a> '
+            f'<span class="sub">d={d:.3f} · score {e["score"] or 0:.0f} · {html.escape(e["tier"])}'
+            + (f' · {html.escape(VERDICT_LABELS.get(e["latest_feedback"], e["latest_feedback"]))}'
+               if e.get("latest_feedback") else " · unlabelled")
+            + "</span></li>"
+            for d, e in _similar
+        )
+        same_spot_html = ""
+        if _similar:
+            _form = ""
+            if _eligible_list:
+                _form = (
+                    f'<form class="feedbackform" method="post" action="/events/{event_id}/label-similar" '
+                    f"onsubmit=\"return confirm('Label {len(_eligible_list)} similar unlabelled events boring/none? "
+                    "Erratic-looking events are skipped.')\">"
+                    f'<button type="submit" class="dangerbtn">Label {len(_eligible_list)} similar events boring</button></form>'
+                )
+            same_spot_html = f"""<section class="panel">
+      <h2>Same spot?</h2>
+      <p class="hint">Front-camera background similarity. Close matches are likely the same
+      parking spot — if this one is boring, they're probably boring too, unless Moments show
+      erratic behaviour. Similar events are never auto-labelled; the button below only labels
+      unlabelled, non-erratic close matches (d &lt; 0.06) from your whole-event judgement here.</p>
+      <ul class="reasons">{similar_items}</ul>
+      {_form}
+    </section>"""
         _evt_time = _event_display_time(event["name"])
         _evt_time_html = (
             f'<p class="sub" style="margin:4px 0 0">{html.escape(_evt_time)}</p>'
@@ -1221,6 +1354,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       Use it for no-vandalism footage that is not very interesting — even if somewhat
       interesting (cats, a biker) — most routine events should go this way.</p>
     </section>
+    {same_spot_html}
     <h2 style="margin:4px 0 10px">Camera motion metrics</h2>
     <div class="tablewrap"><table><tr><th>Camera</th><th>Samples</th><th>Mean Δ</th><th>Peak Δ</th><th>Active</th><th>Max % changed</th></tr>{rows}</table></div>
   </aside>
@@ -1266,6 +1400,23 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             library_manage.restore_event(lib.library, str(event_id), db_path=lib.db_path)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return RedirectResponse(url=f"/events/{event_id}", status_code=303)
+
+    @app.post("/events/{event_id}/label-similar")
+    def post_label_similar(event_id: int):
+        """Label unlabelled same-spot events boring/none from this event's
+        whole-event boring judgement. Erratic-looking and already-labelled
+        events are never touched; existing labels always win."""
+        event = lib.load_one(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="event not found")
+        if event.get("latest_feedback") == "boring" and event.get("has_whole_event_feedback"):
+            for _d, cand in _eligible_similar(event, lib.load_all(), lib.library):
+                lib.add_feedback(
+                    int(cand["id"]), "boring",
+                    f"same spot as #{event_id} (visual similarity {_d:.3f})",
+                    concern="none",
+                )
         return RedirectResponse(url=f"/events/{event_id}", status_code=303)
 
     @app.post("/remove-eligible")

@@ -194,6 +194,44 @@ class TestWebUi(unittest.TestCase):
         self.client.post("/remove-eligible", follow_redirects=False)
         self.assertIn("2026-01-01_10-00-00", self.client.get("/").text)
 
+    def test_similar_spot_helpers(self):
+        from PIL import Image
+
+        from tesla_sentry_ai.webapp import _eligible_similar, _is_erratic
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+
+            def make_sheet(name, base, variant=False):
+                im = Image.new("RGB", (960, 456), (base, base, base))
+                if variant:
+                    im.paste(Image.new("RGB", (320, 206), (255, 255, 255)), (0, 22))
+                p = root / name
+                im.save(p)
+                return p
+
+            def ev_full(eid, sheet, metrics=None, label=None):
+                return {
+                    "id": eid, "latest_feedback": label, "latest_concern": None,
+                    "files": [{"camera": "front", "width": 1448, "height": 938}],
+                    "contact_sheets": {"front": str(sheet)},
+                    "metrics": metrics or {"cameras": {"front": {
+                        "peak_diff": 5, "max_pct_changed": 10}}},
+                }
+
+            s1 = make_sheet("a.jpg", 180)
+            s2 = make_sheet("b.jpg", 180, variant=True)
+            anchor = ev_full(1, s1)
+            cand = ev_full(2, s2)
+            erratic = ev_full(3, s2, metrics={
+                "cameras": {"front": {"peak_diff": 20, "max_pct_changed": 80}},
+                "detector": {"max_area_fraction": 0.5}})
+            labelled = ev_full(4, s2, label="interesting")
+            eligible = _eligible_similar(anchor, [anchor, cand, erratic, labelled], root)
+            self.assertEqual([e["id"] for _d, e in eligible], [2])
+            self.assertTrue(_is_erratic(erratic))
+            self.assertFalse(_is_erratic(cand))
+
     def test_static_and_peak_helpers(self):
         from tesla_sentry_ai.webapp import (
             _best_tile_index,
