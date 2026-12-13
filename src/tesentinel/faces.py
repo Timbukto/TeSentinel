@@ -163,6 +163,33 @@ def save_selection(library: str | Path, key: str, person: str,
     # clicks on different cards otherwise race and lose each other's tags.
     with _SAVE_LOCK:
         selections = load_selections(library)
+        # Carry-over: re-tagging (e.g. preset Daughter -> named Ruby) without
+        # explicit birth/consent values must not drop the linked config.
+        # Inherit from this image's previous selection, else from any other
+        # selection of the same (old) person — ideally a training photo.
+        inherited: dict[str, Any] = {}
+        if person and person not in TEST_ONLY_PERSONS \
+                and not adult_from and not adult_consent:
+            _old = selections.get(key)
+            _old_person = _normalised_person(_old) if isinstance(_old, dict) else None
+            _cands: list[Any] = []
+            if _old_person and _old_person not in TEST_ONLY_PERSONS:
+                _cands.append(_old)
+                _cands += [
+                    selections[k] for k in sorted(selections)
+                    if k != key and _normalised_person(selections[k]) == _old_person]
+            # Config may already live under the new slug (first photo migrated
+            # earlier, or this is a fresh tag of a configured person).
+            _cands += [
+                selections[k] for k in sorted(selections)
+                if k != key and _normalised_person(selections[k]) == person]
+            for _cand in _cands:
+                if isinstance(_cand, dict) and (
+                        _cand.get("adult_from") or _cand.get("consent_override_at")):
+                    inherited = {f: _cand[f] for f in (
+                        "adult_from", "minor_at_enrollment",
+                        "consent_override_at") if f in _cand}
+                    break
         if person:
             now = datetime.now(timezone.utc)
             entry: dict[str, Any] = {
@@ -194,6 +221,8 @@ def save_selection(library: str | Path, key: str, person: str,
                 # no drop date stored.
                 entry["consent_override_at"] = now.isoformat(
                     timespec="seconds")
+            elif inherited:
+                entry.update(inherited)
             if label and label != PERSON_LABELS.get(person):
                 entry["label"] = label
             selections[key] = entry

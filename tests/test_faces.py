@@ -269,6 +269,31 @@ class TestNotLikeUsValidation(unittest.TestCase):
         sel = faces.load_selections(self.library)["photos/adult.jpg"]
         self.assertIn("consent_override_at", sel)
 
+    def test_retag_carries_birth_config(self):
+        self._photo("d1.jpg")
+        self._photo("d2.jpg")
+        faces.save_selection(self.library, "photos/d1.jpg", "daughter",
+                             birth_year_month="2018-06")
+        # Re-tag same card Daughter -> named Ruby: config carries over.
+        faces.save_selection(self.library, "photos/d1.jpg", "ruby",
+                             label="Ruby")
+        sel = faces.load_selections(self.library)["photos/d1.jpg"]
+        self.assertEqual(sel["person"], "ruby")
+        self.assertEqual(sel["adult_from"], "2036-06")
+        # Re-tag a different daughter photo: inherits the person's config
+        # from the training-set selections of the old slug.
+        faces.save_selection(self.library, "photos/d2.jpg", "daughter")
+        faces.save_selection(self.library, "photos/d2.jpg", "ruby",
+                             label="Ruby")
+        sel2 = faces.load_selections(self.library)["photos/d2.jpg"]
+        self.assertEqual(sel2["adult_from"], "2036-06")
+        # Re-tagging the same person again also preserves it.
+        faces.save_selection(self.library, "photos/d2.jpg", "ruby",
+                             label="Ruby")
+        self.assertEqual(
+            faces.load_selections(self.library)["photos/d2.jpg"]["adult_from"],
+            "2036-06")
+
     def test_cosine_similarity(self):
         self.assertAlmostEqual(
             faces.cosine_similarity([1.0, 0.0], [1.0, 0.0]), 1.0)
