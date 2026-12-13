@@ -79,6 +79,17 @@ class TestWebUi(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("2026-01-01_10-00-00", r.text)
         self.assertIn("REVIEW", r.text)
+        # Not Analysed chip: absent at zero (finished library), present
+        # as a progress signal while events await analysis.
+        self.assertNotIn('href="/?tier=unanalysed"', r.text)
+        with db.connect(db.default_db_path(self.library)) as conn:
+            db.init_db(conn)
+            db.insert_event(
+                conn, name="2026-01-07_09-00-00", fingerprint="pending",
+                source_dir="", library_dir=str(self.library),
+                ingest_mode="reference", files=[])
+        r = self.client.get("/")
+        self.assertIn('href="/?tier=unanalysed">Not Analysed <b>1</b>', r.text)
 
     def test_queue_human_time_search_date_and_sort(self):
         from tesentinel.webapp import _event_matches_search

@@ -1745,6 +1745,16 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             f'<span class="stat"><b>{sum(1 for e in events if _is_reanalysed(e))}</b> re-analysed</span>'
             if not _migration_complete(events) else ""
         )
+        # Not Analysed is a progress signal while a long analysis run is
+        # working through the library (and a way to spot stuck events);
+        # once everything is analysed it would be a permanent 0 chip
+        # linking to an empty list, so only render it when non-zero. The
+        # Tier dropdown still offers the unanalysed filter either way.
+        notanalysed_stat_html = (
+            f'<a class="stat" href="/?tier=unanalysed">Not Analysed '
+            f'<b>{counts.get("unanalysed", 0)}</b></a>'
+            if counts.get("unanalysed", 0) else ""
+        )
         _next_unreviewed = next(
             (e for e in filtered if not e.get("latest_feedback")), None)
         _next_unreviewed_html = ""
@@ -1862,7 +1872,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <a class="stat" href="/?tier=review">Review <b>{counts.get('review', 0)}</b></a>
     <a class="stat" href="/?tier=brief_look">Brief Look <b>{counts.get('brief_look', 0)}</b></a>
     <a class="stat" href="/?tier=likely_boring">Likely Boring <b>{counts.get('likely_boring', 0)}</b></a>
-    <a class="stat" href="/?tier=unanalysed">Not Analysed <b>{counts.get('unanalysed', 0)}</b></a>
+    {notanalysed_stat_html}
     {reanalysed_stat_html}
     <a class="stat" href="/?erratic=1">Erratic Only <b>{sum(1 for e in events if _is_erratic(e))}</b></a>
     <a class="stat" href="/?violent=1">Sudden Spike Only <b>{sum(1 for e in events if _is_violent(e))}</b></a>
