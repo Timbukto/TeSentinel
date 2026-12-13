@@ -110,6 +110,7 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .fb-unsure{background:#57534e;color:#e7e5e4}
 .concern-none{background:#374151;color:#d1d5db}.concern-low{background:#334155;color:#bfdbfe}
 .concern-medium{background:#854d0e;color:#fff}.concern-high{background:#b91c1c;color:#fff}
+.guidance{background:#2a2113;color:#f5c66b;border:1px solid #7a5a1e}
 .dangerbtn{border-color:#7a2b2b;background:#2a1517}
 .dangerbtn:hover{background:#3a1a1d}
 .bar{height:6px;background:var(--line);border-radius:3px;margin:12px 0 10px;overflow:hidden}
@@ -384,23 +385,29 @@ def _merged_path(library: Path, event_id: int, camera: str,
     return out
 
 
+def _guidance_reasons(e: dict[str, Any]) -> list[str]:
+    """Why an event is a guidance exemplar (empty list = not one)."""
+    verdict = e.get("latest_feedback")
+    reasons: list[str] = []
+    if verdict in ("somewhat_interesting", "interesting") and e.get("tier") in (
+            "likely_boring", "brief_look"):
+        reasons.append("you rated it more interesting than its score tier")
+    if verdict == "boring" and e.get("tier") == "review":
+        reasons.append("you rated it boring despite a REVIEW score")
+    counts = ((e.get("metrics") or {}).get("detector") or {}).get("counts_by_label") or {}
+    novel = {k: int(counts.get(k) or 0) for k in ("dog", "cat", "bicycle", "motorcycle", "bird")}
+    novel = {k: v for k, v in novel.items() if v > 0}
+    if novel and verdict in ("somewhat_interesting", "interesting", "very_interesting"):
+        reasons.append("novel subject detected: " + ", ".join(f"{k}×{v}" for k, v in novel.items()))
+    return reasons
+
+
 def _is_guidance_exemplar(e: dict[str, Any]) -> bool:
     """Labelled footage worth keeping (for now) as detection-calibration exemplars:
     human/score disagreement, or a novel subject class (animal/bike) in an
     event the user found at least somewhat interesting. Bulk removal skips
     these; explicit single-event removal remains the owner's choice."""
-    verdict = e.get("latest_feedback")
-    if not verdict or verdict == "boring":
-        if verdict == "boring" and e.get("tier") == "review":
-            return True
-        return False
-    if verdict in ("somewhat_interesting", "interesting") and e.get("tier") in (
-            "likely_boring", "brief_look"):
-        return True
-    counts = ((e.get("metrics") or {}).get("detector") or {}).get("counts_by_label") or {}
-    novel = any(int(counts.get(k) or 0) > 0
-                for k in ("dog", "cat", "bicycle", "motorcycle", "bird"))
-    return bool(novel and verdict in ("somewhat_interesting", "interesting", "very_interesting"))
+    return bool(_guidance_reasons(e))
 
 
 def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str, Any]]:
@@ -578,6 +585,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                        f'Concern: {html.escape(e["latest_concern"])}</span>')
             if _is_static_event(e["metrics"]):
                 fb += '<span class="badge fb-boring">Static</span>'
+            _greasons = _guidance_reasons(e)
+            if _greasons:
+                fb += (f'<span class="badge guidance" '
+                       f'title="{html.escape("; ".join(_greasons))}">Guidance exemplar</span>')
             sheets = e.get("contact_sheets") or {}
             thumb_cam = next(
                 (c for c in ("front", "left_repeater", "right_repeater", "back") if c in sheets),
@@ -820,6 +831,12 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 '<p class="hint">Kept: very-interesting or high-concern events '
                 'cannot be removed.</p>'
             )
+        _greasons = _guidance_reasons(event)
+        guidance_html = (
+            '<p class="hint"><strong>Guidance exemplar:</strong> '
+            + html.escape("; ".join(_greasons)) + '.</p>'
+            if _greasons else ""
+        )
 
         body = f"""
 <p class="back"><a href="/">← Queue</a></p>
@@ -856,7 +873,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <aside class="sidecol">
     <section class="panel">
       <h2>Why it ranked here</h2>
-      <ul class="reasons">{reasons}</ul>{err_html}{vlm_html}
+      <ul class="reasons">{reasons}</ul>{guidance_html}{err_html}{vlm_html}
     </section>
     <section class="panel">
       <h2>Your feedback</h2>

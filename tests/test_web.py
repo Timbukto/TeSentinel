@@ -171,6 +171,7 @@ class TestWebUi(unittest.TestCase):
 
     def test_static_and_peak_helpers(self):
         from tesla_sentry_ai.webapp import (
+            _guidance_reasons,
             _is_guidance_exemplar,
             _is_static_event,
             _peak_windows,
@@ -187,6 +188,9 @@ class TestWebUi(unittest.TestCase):
         self.assertFalse(_is_guidance_exemplar(ev("somewhat_interesting", "review")))
         self.assertFalse(_is_guidance_exemplar(ev("boring", "likely_boring", {"dog": 1})))
         self.assertFalse(_is_guidance_exemplar(ev(None, "review", {"cat": 2})))
+        reasons = _guidance_reasons(ev("somewhat_interesting", "likely_boring", {"dog": 4}))
+        self.assertEqual(len(reasons), 2)
+        self.assertIn("dog×4", reasons[1])
 
         static = {"cameras": {"front": {"max_pct_changed": 10, "peak_diff": 3}}}
         busy = {"cameras": {"front": {"max_pct_changed": 45, "peak_diff": 21}}}
