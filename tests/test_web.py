@@ -104,6 +104,21 @@ class TestWebUi(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["verdict"], "boring")
 
+    def test_static_and_peak_helpers(self):
+        from tesla_sentry_ai.webapp import _is_static_event, _peak_windows
+
+        static = {"cameras": {"front": {"max_pct_changed": 10, "peak_diff": 3}}}
+        busy = {"cameras": {"front": {"max_pct_changed": 45, "peak_diff": 21}}}
+        self.assertTrue(_is_static_event(static))
+        self.assertFalse(_is_static_event(busy))
+        self.assertFalse(_is_static_event({}))
+        self.assertFalse(_is_static_event(None))
+
+        series = [[0, 1, 5], [5, 10, 30], [6, 2, 8], [30, 9, 40], [90, 1, 4]]
+        dets = [[5, 0.20, 0.30], [90, 0.01, 0.02]]  # bland small person at t=90: ignored
+        windows = _peak_windows(series, dets)
+        self.assertEqual([w["t0"] for w in windows], [5, 30])
+
     def test_invalid_verdict_and_missing_event(self):
         r = self.client.post(
             f"/events/{self.event_id}/feedback",

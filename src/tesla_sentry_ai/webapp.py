@@ -65,18 +65,19 @@ h3{font-size:15px}
 a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px)}
 .toolbar{position:sticky;top:0;z-index:5;display:flex;gap:12px;flex-wrap:wrap;align-items:end;background:rgba(14,15,17,.92);border:1px solid var(--line);border-radius:6px;padding:12px;margin:16px 0}
 .toolbar label,.feedbackform label{display:flex;flex-direction:column;gap:4px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
-.card{display:grid;grid-template-columns:224px 1fr;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden;margin:12px 0;transition:transform .12s ease,border-color .12s ease}
-.card:hover{transform:translateY(-2px);border-color:#41474f}
-.thumb{display:block;overflow:hidden;background:#000;min-height:150px}
+.card{display:grid;grid-template-columns:148px 1fr;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden;margin:8px 0;transition:transform .12s ease,border-color .12s ease}
+.card:hover{transform:translateY(-1px);border-color:#41474f}
+.thumb{display:block;overflow:hidden;background:#000;aspect-ratio:16/10}
 .thumb img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .18s ease}
 .card:hover .thumb img{transform:scale(1.03)}
-.thumbfallback{display:flex;height:100%;min-height:150px;align-items:center;justify-content:center;color:var(--mut);font-size:34px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--panel2)}
-.cardbody{padding:14px 18px 16px;min-width:0}
+.thumbfallback{display:flex;height:100%;align-items:center;justify-content:center;color:var(--mut);font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--panel2)}
+.cardbody{padding:10px 14px 12px;min-width:0}
+.card .reasons{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .cardhead{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
 .titlerow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
 .titlerow h2 a{color:var(--ink)}
 .titlerow h2 a:hover{color:var(--amber)}
-.score{font-size:29px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.score{font-size:24px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
 .score small{font-size:12px;color:var(--mut);font-weight:600}
 .badge{display:inline-block;padding:3px 8px;border-radius:4px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
 .review{background:#b91c1c;color:#fff}.brief_look{background:#b45309;color:#fff}
@@ -103,6 +104,10 @@ input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--ambe
 .campanel{margin:0}
 .segbar{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .segbar button{font-size:12px;font-variant-numeric:tabular-nums;padding:4px 10px}
+.segbar button.staticseg{opacity:.45}
+.moments{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
+.moments .mlabel{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.moments button{font-size:12px;font-variant-numeric:tabular-nums;border-color:#7a5a1e;background:#2a2113}
 .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
 table{border-collapse:collapse;width:100%;background:var(--panel)}
 td,th{border-bottom:1px solid var(--line);padding:8px 12px;font-size:13px;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -112,11 +117,21 @@ th{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--mut)
 .feedbackform{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
 .err{color:#f87171}
 pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:12px;overflow-x:auto}
+.detailgrid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+.sidecol .panel{margin-top:0}
+.camfocus{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.focustab{display:inline-flex;align-items:center;gap:8px;font-weight:600}
+.focustab img{width:72px;height:44px;object-fit:cover;border-radius:4px;display:block}
+.focustab.active{border-color:var(--amber);background:var(--panel2)}
+.focustab small{color:var(--mut);font-weight:500}
+.focuswrap .campanel{display:none;margin:0}
+.focuswrap .campanel.active{display:block}
+.focuswrap.allcams .campanel{display:block;margin-bottom:14px}
+@media (max-width:900px){.detailgrid{grid-template-columns:1fr}}
 @media (max-width:680px){
   .wrap{padding:20px 14px 56px}
-  .card{grid-template-columns:1fr}
-  .thumb{min-height:0;aspect-ratio:16/9}
-  .thumbfallback{min-height:0}
+  .card{grid-template-columns:112px 1fr}
+  .focustab img{width:56px;height:36px}
   h1{font-size:23px}
   .grid{grid-template-columns:1fr}
   .controls{position:static}
@@ -214,6 +229,28 @@ document.querySelectorAll('input[data-cam-toggle]').forEach(cb=>{
     });
   });
 });
+// Focused camera view: tabs switch the visible panel; "All angles" shows every panel.
+const focusWrap = document.getElementById('camwrap');
+const focusTabs = Array.from(document.querySelectorAll('[data-focus-cam]'));
+const showAllBtn = document.getElementById('showAll');
+function setFocus(cam){
+  document.querySelectorAll('.campanel').forEach(p=>p.classList.toggle('active', p.dataset.camPanel===cam));
+  focusTabs.forEach(b=>{
+    const on = b.dataset.focusCam===cam;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+focusTabs.forEach(b=>b.addEventListener('click', ()=>{
+  if(focusWrap) focusWrap.classList.remove('allcams');
+  if(showAllBtn){ showAllBtn.textContent='All angles'; showAllBtn.setAttribute('aria-pressed','false'); }
+  setFocus(b.dataset.focusCam);
+}));
+if(showAllBtn && focusWrap) showAllBtn.addEventListener('click', ()=>{
+  const on = focusWrap.classList.toggle('allcams');
+  showAllBtn.textContent = on ? 'Focus best camera' : 'All angles';
+  showAllBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+});
 """
 
 
@@ -242,6 +279,50 @@ def _page(title: str, body: str) -> HTMLResponse:
 def _badge(tier: str) -> str:
     label = TIER_LABELS.get(tier, tier.upper())
     return f'<span class="badge {html.escape(tier)}">{html.escape(label)}</span>'
+
+
+def _is_static_event(metrics: Any) -> bool:
+    """True when no camera ever changed much — a locked-off, empty shot."""
+    cams = ((metrics or {}).get("cameras") or {})
+    if not cams:
+        return False
+    return all(
+        float(c.get("max_pct_changed") or 0) < 15 and float(c.get("peak_diff") or 0) < 4
+        for c in cams.values()
+    )
+
+
+def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str, Any]]:
+    """Merge 1s-binned samples into motion/proximity windows worth reviewing.
+
+    A bin qualifies on big frame change OR a large close person box —
+    bland person presence alone (small box) does not qualify. Windows
+    separated by <=8s merge; the strongest `limit` windows win.
+    """
+    det = {
+        int(round(float(d[0]))): d
+        for d in (detections or [])
+        if isinstance(d, (list, tuple)) and len(d) >= 3
+    }
+    windows: list[dict[str, Any]] = []
+    for row in series or []:
+        if not isinstance(row, (list, tuple)) or len(row) < 3:
+            continue
+        t = int(float(row[0]))
+        pct = float(row[2])
+        d = det.get(t)
+        person_area = float(d[1]) if d else 0.0
+        score = max(pct / 20.0, float(row[1]) / 6.0, person_area / 0.12)
+        if score < 1:
+            continue
+        if windows and t - windows[-1]["t1"] <= 8:
+            windows[-1]["t1"] = t
+            windows[-1]["peak_pct"] = max(windows[-1]["peak_pct"], pct)
+            windows[-1]["score"] = max(windows[-1]["score"], round(score, 2))
+        else:
+            windows.append({"t0": t, "t1": t, "peak_pct": pct, "score": round(score, 2)})
+    windows.sort(key=lambda w: w["score"], reverse=True)
+    return sorted(windows[:limit], key=lambda w: w["t0"])
 
 
 class Library:
@@ -375,6 +456,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             if e["latest_feedback"]:
                 fb = (f'<span class="badge fb-{html.escape(e["latest_feedback"])}">'
                       f'{html.escape(e["latest_feedback"])}</span>')
+            if _is_static_event(e["metrics"]):
+                fb += '<span class="badge fb-boring">Static</span>'
             sheets = e.get("contact_sheets") or {}
             thumb_cam = next(
                 (c for c in ("front", "left_repeater", "right_repeater", "back") if c in sheets),
@@ -452,6 +535,11 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             except (ValueError, TypeError):
                 return None
 
+        _metrics_pre = (event["metrics"] or {}).get("cameras") or {}
+        best_cam = (
+            max(cams, key=lambda c: float((_metrics_pre.get(c) or {}).get("peak_diff") or 0))
+            if cams else None
+        )
         cam_data: dict[str, Any] = {}
         panels = []
         for cam in cams:
@@ -482,15 +570,40 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 })
             total = (segments[-1]["offset"] + segments[-1]["duration"]) if segments else 0.0
             cam_data[cam] = {"total": float(total), "segments": segments}
+            _seg_summaries = {
+                s.get("filename"): s
+                for s in ((event["metrics"] or {}).get("segments") or [])
+                if isinstance(s, dict)
+            }
+
+            def _seg_class(seg_file: str) -> str:
+                sm = _seg_summaries.get(seg_file) or {}
+                if (float(sm.get("median_pct") or 99) < 5
+                        and float(sm.get("p90_pct") or 99) < 15):
+                    return ' class="staticseg"'
+                return ""
+
             seg_buttons = "".join(
-                f'<button type="button" data-seg data-cam="{html.escape(cam)}" '
+                f'<button type="button"{_seg_class(s["filename"])} data-seg data-cam="{html.escape(cam)}" '
                 f'data-offset="{s["offset"]:.0f}" title="{html.escape(s["filename"])}">'
                 f'{html.escape(s["label"])}</button>'
                 for s in segments
             )
+            _series = ((event["metrics"] or {}).get("series") or {}).get(cam) or []
+            _dets = ((event["metrics"] or {}).get("detections") or {}).get(cam) or []
+            _windows = _peak_windows(_series, _dets)
+            moments_html = ""
+            if _windows:
+                _mbtns = "".join(
+                    f'<button type="button" data-seg data-cam="{html.escape(cam)}" '
+                    f'data-offset="{w["t0"]}" title="peak frame change {w["peak_pct"]:.0f}%">'
+                    f'{w["t0"] // 60}:{w["t0"] % 60:02d}</button>'
+                    for w in _windows
+                )
+                moments_html = f'<div class="moments"><span class="mlabel">Moments</span>{_mbtns}</div>'
             first = cam_files[0]
             panels.append(f"""
-<section class="panel campanel" data-cam-panel="{html.escape(cam)}">
+<section class="panel campanel{' active' if cam == best_cam else ''}" data-cam-panel="{html.escape(cam)}">
   <div class="cardhead">
     <div><strong>{html.escape(cam)}</strong>
       <span class="sub">{len(cam_files)} segment(s) · {total:.0f}s timeline</span></div>
@@ -498,8 +611,18 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <video controls muted playsinline preload="metadata" data-cam="{html.escape(cam)}"
          data-file-id="{first['id']}" src="/files/{first['id']}"></video>
   <div class="segbar">{seg_buttons}</div>
+  {moments_html}
 </section>""")
         videos = panels
+        focus_tabs = "".join(
+            f'<button type="button" class="focustab{" active" if cam == best_cam else ""}" '
+            f'data-focus-cam="{html.escape(cam)}" aria-selected="{"true" if cam == best_cam else "false"}">'
+            + (f'<img src="/events/{event_id}/contact/{quote(cam)}" alt="" loading="lazy">'
+               if cam in (event["contact_sheets"] or {})
+               else f'<span aria-hidden="true">{html.escape(cam[:2].upper())}</span>')
+            + f'<span>{html.escape(cam)}</span><small>{len(cam_data[cam]["segments"])} seg</small></button>'
+            for cam in cams
+        )
         sheets = "".join(
             f'<div><div><strong>{html.escape(cam)}</strong></div>'
             f'<img class="sheet" src="/events/{event_id}/contact/{quote(cam)}" alt="{html.escape(cam)} contact sheet"></div>'
@@ -541,36 +664,46 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"
        aria-valuenow="{bar_w:.0f}"><div style="width:{bar_w:.0f}%"></div></div>
 </header>
-<section class="panel">
-  <h2>Why it ranked here</h2>
-  <ul class="reasons">{reasons}</ul>{err_html}{vlm_html}
-</section>
-<div class="controls">
-  <button id="playAll" type="button">▶ Play all</button>
-  <button id="pauseAll" type="button">⏸ Pause all</button>
-  <label>Seek <input id="seek" type="range" min="0" max="0" step="0.1" value="0" style="width:260px"></label>
-  <label>Speed <select id="rate">
-    <option value="0.5">0.5×</option><option value="1" selected>1×</option>
-    <option value="2">2×</option><option value="4">4×</option></select></label>
-  {toggles}
+<div class="detailgrid">
+  <div class="focuscol">
+    <div class="camfocus" role="tablist" aria-label="Camera view">
+      {focus_tabs}
+      <button id="showAll" type="button" aria-pressed="false">All angles</button>
+    </div>
+    <div class="controls">
+      <button id="playAll" type="button">▶ Play all</button>
+      <button id="pauseAll" type="button">⏸ Pause all</button>
+      <label>Seek <input id="seek" type="range" min="0" max="0" step="0.1" value="0" style="width:260px"></label>
+      <label>Speed <select id="rate">
+        <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+        <option value="2">2×</option><option value="4">4×</option></select></label>
+      {toggles}
+    </div>
+    <div id="camwrap" class="focuswrap">{''.join(videos) if videos else '<p>No video files recorded for this event.</p>'}</div>
+  </div>
+  <aside class="sidecol">
+    <section class="panel">
+      <h2>Why it ranked here</h2>
+      <ul class="reasons">{reasons}</ul>{err_html}{vlm_html}
+    </section>
+    <section class="panel">
+      <h2>Your feedback</h2>
+      <ul class="reasons">{feedback_items}</ul>
+      <form class="feedbackform" method="post" action="/events/{event_id}/feedback">
+        <label>Verdict <select name="verdict" required>
+          <option value="interesting">Interesting</option>
+          <option value="boring">Boring</option>
+          <option value="unsure">Unsure</option></select></label>
+        <label>Note <input name="note" size="40" placeholder="optional…"></label>
+        <button type="submit">Save feedback</button>
+      </form>
+    </section>
+    <h2 style="margin:4px 0 10px">Camera motion metrics</h2>
+    <div class="tablewrap"><table><tr><th>Camera</th><th>Samples</th><th>Mean Δ</th><th>Peak Δ</th><th>Active</th><th>Max % changed</th></tr>{rows}</table></div>
+  </aside>
 </div>
-<div class="grid">{''.join(videos) if videos else '<p>No video files recorded for this event.</p>'}</div>
 <h2 style="margin:22px 0 10px">Contact sheets</h2>
 <div class="grid sheets">{sheets if sheets else '<p>None (run analyse first).</p>'}</div>
-<h2 style="margin:22px 0 10px">Camera motion metrics</h2>
-<div class="tablewrap"><table><tr><th>Camera</th><th>Samples</th><th>Mean Δ</th><th>Peak Δ</th><th>Active</th><th>Max % changed</th></tr>{rows}</table></div>
-<h2 style="margin:22px 0 10px">Your feedback</h2>
-<section class="panel">
-  <ul class="reasons">{feedback_items}</ul>
-  <form class="feedbackform" method="post" action="/events/{event_id}/feedback">
-    <label>Verdict <select name="verdict" required>
-      <option value="interesting">Interesting</option>
-      <option value="boring">Boring</option>
-      <option value="unsure">Unsure</option></select></label>
-    <label>Note <input name="note" size="40" placeholder="optional…"></label>
-    <button type="submit">Save feedback</button>
-  </form>
-</section>
 <script id="cam-segments" type="application/json">{json.dumps(cam_data).replace("</", "<\\/")}</script>
 <script>{_SYNC_JS}</script>
 """

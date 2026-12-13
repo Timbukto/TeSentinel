@@ -251,6 +251,7 @@ def analyze_event(
     # camera, but older TeslaCam saved events can hold several segments.
     samples_by_cam: dict[str, list[dict[str, Any]]] = {}
     duration_by_cam: dict[str, float] = {}
+    segment_summaries: list[dict[str, Any]] = []
     for f in files:
         path = Path(f["library_path"]) if f["library_path"] else Path(f["source_path"] or "")
         cam = f["camera"]
@@ -270,6 +271,19 @@ def analyze_event(
             for s in samples:
                 s["t_sec"] = round(float(s.get("t_sec") or 0.0) + offset, 2)
         samples_by_cam[cam].extend(samples)
+        if samples:
+            pcts = sorted(float(s.get("pct_changed") or 0.0) for s in samples)
+            diffs = [float(s.get("mean_diff") or 0.0) for s in samples]
+            segment_summaries.append({
+                "filename": f["filename"],
+                "camera": cam,
+                "offset": round(float(offset), 1),
+                "samples": len(samples),
+                "median_pct": round(pcts[len(pcts) // 2], 1),
+                "p90_pct": round(pcts[min(len(pcts) - 1, int(0.9 * len(pcts)))], 1),
+                "peak_diff": round(max(diffs), 2),
+                "active_ratio": round(sum(1 for d in diffs if d > 0.8) / len(diffs), 3),
+            })
         seg_dur = float(probe.get("duration_sec") or 0.0)
         if seg_dur:
             duration_by_cam[cam] = offset + seg_dur
@@ -285,6 +299,30 @@ def analyze_event(
         if sheet:
             contact_sheets[cam] = str(sheet)
 
+    # Compact 1-second-binned series so scoring/trimming can be revisited
+    # offline (peak-window review, threshold tuning) without re-decoding.
+    series: dict[str, list[list[float]]] = {}
+    det_series: dict[str, list[list[float]]] = {}
+    for cam, samples in samples_by_cam.items():
+        bins: dict[int, list[float]] = {}
+        for s in samples:
+            b = int(float(s.get("t_sec") or 0.0))
+            cur = bins.setdefault(b, [0.0, 0.0])
+            cur[0] = max(cur[0], float(s.get("mean_diff") or 0.0))
+            cur[1] = max(cur[1], float(s.get("pct_changed") or 0.0))
+        series[cam] = [[t, round(v[0], 2), round(v[1], 1)] for t, v in sorted(bins.items())]
+        kept = [s for s in samples if s.get("frame") is not None]
+        dets = per_camera_detections.get(cam) or []
+        det_series[cam] = [
+            [
+                round(float(s.get("t_sec") or 0.0), 1),
+                round(max((float(d.get("area_fraction") or 0.0) for d in dl
+                           if d.get("label") == "person"), default=0.0), 4),
+                round(max((float(d.get("area_fraction") or 0.0) for d in dl), default=0.0), 4),
+            ]
+            for s, dl in zip(kept, dets)
+        ]
+
     motion = score_motion(camera_metrics)
     det_features = _detector_features(per_camera_detections) if per_camera_detections else {}
     boost = detector_boost(det_features)
@@ -298,6 +336,9 @@ def analyze_event(
         "detector_boost": round(boost, 2),
         "detector": det_features,
         "contact_sheets": contact_sheets,
+        "segments": segment_summaries,
+        "series": series,
+        "detections": det_series,
     }
 
     vlm_result = None
