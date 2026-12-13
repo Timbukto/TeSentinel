@@ -74,6 +74,9 @@ class TestWebUi(unittest.TestCase):
         r = self.client.get(f"/events/{self.event_id}")
         self.assertEqual(r.status_code, 200)
         self.assertIn("Sustained motion in front camera", r.text)
+        self.assertIn("10:00 AM", r.text)  # 12-hour event clock
+        self.assertIn("Jump to time", r.text)
+        self.assertNotIn("Contact sheets", r.text)
         self.assertIn("<video", r.text)
         self.assertIn("All angles", r.text)
         self.assertIn("data-focus-cam", r.text)

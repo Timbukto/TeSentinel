@@ -14,7 +14,7 @@ import mimetypes
 import shutil
 import subprocess
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -135,8 +135,10 @@ input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--ambe
 .sheetsdetails summary h2{display:inline}
 .campanel{margin:0}
 .segbar{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-.segbar button{font-size:12px;font-variant-numeric:tabular-nums;padding:4px 10px}
+.segbar button{font-size:12px;font-variant-numeric:tabular-nums;padding:4px 10px;flex:1 1 64px}
 .segbar button.staticseg{opacity:.45}
+.segbar button.momentseg{border-color:var(--amber);background:#2a2113}
+.seglabel{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin-top:10px}
 .moments{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
 .moments .mlabel{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 .moments button{font-size:12px;font-variant-numeric:tabular-nums;border-color:#7a5a1e;background:#2a2113}
@@ -329,6 +331,20 @@ def _page(title: str, body: str, wide: bool = False) -> HTMLResponse:
 def _badge(tier: str) -> str:
     label = TIER_LABELS.get(tier, tier.upper())
     return f'<span class="badge {html.escape(tier)}">{html.escape(label)}</span>'
+
+
+def _fmt12(dt: datetime) -> str:
+    """12-hour clock label, e.g. 2:31 PM (no leading zero on the hour)."""
+    s = dt.strftime("%I:%M %p")
+    return s[1:] if s.startswith("0") else s
+
+
+def _event_display_time(name: str) -> str:
+    try:
+        dt = datetime.strptime(name[:19], "%Y-%m-%d_%H-%M-%S")
+    except (ValueError, TypeError):
+        return ""
+    return f"{dt:%a, %b} {dt.day}, {dt.year} · {_fmt12(dt)}"
 
 
 def _is_reanalysed(e: dict[str, Any]) -> bool:
@@ -832,7 +848,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                     "url": f"/files/{f['id']}",
                     "offset": float(offset),
                     "duration": float(duration),
-                    "label": starts[i].strftime("%H:%M:%S") if starts[i] else f"seg {i + 1}",
+                    "label": _fmt12(starts[i]) if starts[i] else f"seg {i + 1}",
                 })
             total = (segments[-1]["offset"] + segments[-1]["duration"]) if segments else 0.0
             cam_data[cam] = {"total": float(total), "segments": segments}
@@ -841,29 +857,51 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 for s in ((event["metrics"] or {}).get("segments") or [])
                 if isinstance(s, dict)
             }
-
-            def _seg_class(seg_file: str) -> str:
-                sm = _seg_summaries.get(seg_file) or {}
-                if (float(sm.get("median_pct") or 99) < 5
-                        and float(sm.get("p90_pct") or 99) < 15):
-                    return ' class="staticseg"'
-                return ""
-
-            seg_buttons = "".join(
-                f'<button type="button"{_seg_class(s["filename"])} data-seg data-cam="{html.escape(cam)}" '
-                f'data-offset="{s["offset"]:.0f}" title="{html.escape(s["filename"])}">'
-                f'{html.escape(s["label"])}</button>'
-                for s in segments
-            )
             _series = ((event["metrics"] or {}).get("series") or {}).get(cam) or []
             _dets = ((event["metrics"] or {}).get("detections") or {}).get(cam) or []
             _windows = _peak_windows(_series, _dets)
+
+            def _seg_classes(seg: dict) -> list[str]:
+                classes: list[str] = []
+                sm = _seg_summaries.get(seg["filename"]) or {}
+                if (float(sm.get("median_pct") or 99) < 5
+                        and float(sm.get("p90_pct") or 99) < 15):
+                    classes.append("staticseg")
+                if any(w["t0"] < seg["offset"] + seg["duration"] and w["t1"] >= seg["offset"]
+                       for w in _windows):
+                    classes.append("momentseg")
+                return classes
+
+            def _seg_title(seg: dict) -> str:
+                tags = []
+                classes = _seg_classes(seg)
+                if "momentseg" in classes:
+                    tags.append("motion moment inside")
+                if "staticseg" in classes:
+                    tags.append("static — little change")
+                detail = f" — {', '.join(tags)}" if tags else ""
+                return f"{seg['filename']} — jump to {seg['label']}{detail}"
+
+            seg_buttons = "".join(
+                f'<button type="button"'
+                + (f' class="{" ".join(_seg_classes(s))}"' if _seg_classes(s) else "")
+                + f' data-seg data-cam="{html.escape(cam)}" '
+                f'data-offset="{s["offset"]:.0f}" title="{html.escape(_seg_title(s))}">'
+                f'{html.escape(s["label"])}</button>'
+                for s in segments
+            )
+            seglabel_html = (
+                '<div class="seglabel">Jump to time'
+                + (' <span class="sub">(amber = motion moment · dimmed = static)</span>'
+                   if (_windows or _seg_summaries) else "")
+                + "</div>"
+            )
             moments_html = ""
             if _windows:
                 _mbtns = "".join(
                     f'<button type="button" data-seg data-cam="{html.escape(cam)}" '
                     f'data-offset="{w["t0"]}" title="peak frame change {w["peak_pct"]:.0f}%">'
-                    f'{w["t0"] // 60}:{w["t0"] % 60:02d}</button>'
+                    f'{_fmt12(base + timedelta(seconds=w["t0"])) if base else f"{w["t0"] // 60}:{w["t0"] % 60:02d}"}</button>'
                     for w in _windows
                 )
                 moments_html = f'<div class="moments"><span class="mlabel">Moments</span>{_mbtns}</div>'
@@ -882,6 +920,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   </div>
   <video controls muted playsinline preload="metadata" data-cam="{html.escape(cam)}"
          data-file-id="{first['id']}" src="/events/{event_id}/merged/{quote(cam)}"></video>
+  {seglabel_html}
   <div class="segbar">{seg_buttons}</div>
   {moments_html}
 </section>""")
@@ -895,12 +934,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             + f'<span>{html.escape(CAMERA_LABELS.get(cam, cam))}</span><small>{len(cam_data[cam]["segments"])} seg</small></button>'
             for cam in cams
         )
-        sheets = "".join(
-            f'<figure class="sheetwrap" data-zoom-src="/events/{event_id}/contact/{quote(cam)}">'
-            f'<img class="sheet" src="/events/{event_id}/contact/{quote(cam)}" alt="{html.escape(cam)} contact sheet">'
-            f'<figcaption class="camlabel">{html.escape(cam)} contact sheet</figcaption></figure>'
-            for cam in sorted(event["contact_sheets"], key=lambda c: (CAMERA_ORDER.get(c, 9), c))
-        )
+        # Contact sheets are used for queue thumbnails and camera tabs only;
+        # the detail page no longer carries a separate sheets section.
         cam_metrics = (event["metrics"] or {}).get("cameras") or {}
         rows = "".join(
             f"<tr><td>{html.escape(cam)}</td><td>{html.escape(str(m.get('samples', '')))}</td>"
@@ -946,6 +981,11 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             + html.escape("; ".join(_greasons)) + '.</p>'
             if _greasons else ""
         )
+        _evt_time = _event_display_time(event["name"])
+        _evt_time_html = (
+            f'<p class="sub" style="margin:4px 0 0">{html.escape(_evt_time)}</p>'
+            if _evt_time else ""
+        )
 
         body = f"""
 <p class="back"><a href="/">← Queue</a></p>
@@ -956,6 +996,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     {'<span class="badge reanalysed">Re-analysed</span>' if _is_reanalysed(event) else ''}
     <h1>#{event['id']} {html.escape(event['name'])}</h1>
   </div>
+  {_evt_time_html}
   <div class="cardhead">
     <p class="sub" style="margin:0">Score <span class="score">{score:.0f}<small> /100</small></span></p>
   </div>
@@ -1020,11 +1061,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <div class="tablewrap"><table><tr><th>Camera</th><th>Samples</th><th>Mean Δ</th><th>Peak Δ</th><th>Active</th><th>Max % changed</th></tr>{rows}</table></div>
   </aside>
 </div>
-<details class="panel sheetsdetails">
-  <summary><h2 style="display:inline">Contact sheets</h2>
-    <span class="sub">overview map — expand only if needed</span></summary>
-  <div class="grid sheets" style="margin-top:12px">{sheets if sheets else '<p>None (run analyse first).</p>'}</div>
-</details>
+<!-- no contact-sheet section: tagged timeline + moments supersede it -->
 <script id="cam-segments" type="application/json">{json.dumps(cam_data).replace("</", "<\\/")}</script>
 <script>{_SYNC_JS}</script>
 """
