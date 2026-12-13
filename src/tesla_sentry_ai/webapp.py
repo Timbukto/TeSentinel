@@ -71,11 +71,10 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .thumb img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .18s ease}
 .card:hover .thumb img{transform:scale(1.03)}
 .thumbfallback{display:flex;height:100%;align-items:center;justify-content:center;color:var(--mut);font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;background:var(--panel2)}
-.thumb{position:relative}
-.sheetwrap{position:relative;margin:0}
-.hoverzoom{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(5,6,8,.92);opacity:0;visibility:hidden;transition:opacity .15s ease,visibility .15s ease;pointer-events:none}
-.hoverzoom img{width:auto;height:auto;max-width:min(1400px,96vw);max-height:92vh;object-fit:contain;border:1px solid var(--line);border-radius:6px}
-.thumb:hover .hoverzoom,.thumb:focus-visible .hoverzoom,.sheetwrap:hover .hoverzoom{opacity:1;visibility:visible}
+.sheetwrap{margin:0}
+.hoverzoom{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(5,6,8,.94);opacity:0;visibility:hidden;transition:opacity .15s ease,visibility .15s ease;pointer-events:none}
+.hoverzoom img{width:auto;height:auto;max-width:min(1600px,97vw);max-height:94vh;object-fit:contain;border:1px solid var(--line);border-radius:6px}
+.hoverzoom.show{opacity:1;visibility:visible}
 .cardbody{padding:10px 14px 12px;min-width:0}
 .card .reasons{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .cardhead{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
@@ -266,6 +265,24 @@ def _loads(value: Any, default: Any) -> Any:
         return default
 
 
+_ZOOM_JS = """
+const gz = document.getElementById('globalZoom');
+const gzImg = gz ? gz.querySelector('img') : null;
+function showZoom(src){
+  if(!gz || !gzImg || !src) return;
+  if(gzImg.getAttribute('src') !== src) gzImg.src = src;
+  gz.classList.add('show');
+}
+function hideZoom(){ if(gz) gz.classList.remove('show'); }
+document.querySelectorAll('[data-zoom-src]').forEach(el=>{
+  el.addEventListener('mouseenter', ()=>showZoom(el.dataset.zoomSrc));
+  el.addEventListener('mouseleave', hideZoom);
+  el.addEventListener('focus', ()=>showZoom(el.dataset.zoomSrc));
+  el.addEventListener('blur', hideZoom);
+});
+"""
+
+
 def _page(title: str, body: str) -> HTMLResponse:
     doc = (
         "<!DOCTYPE html>\n"
@@ -276,7 +293,9 @@ def _page(title: str, body: str) -> HTMLResponse:
         '<meta name="site-kind" content="software">'
         '<meta name="description" content="Local review queue for Tesla Sentry events: ranked events, synced cameras, feedback.">'
         f"<title>{html.escape(title)}</title><style>{_CSS}</style></head>"
-        f'<body><a class="skip" href="#main">Skip to content</a><main id="main" class="wrap">{body}</main></body></html>'
+        f'<body><a class="skip" href="#main">Skip to content</a><main id="main" class="wrap">{body}'
+        '<div id="globalZoom" class="hoverzoom" aria-hidden="true"><img alt=""></div>'
+        f"<script>{_ZOOM_JS}</script></main></body></html>"
     )
     return HTMLResponse(doc)
 
@@ -468,17 +487,17 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 (c for c in ("front", "left_repeater", "right_repeater", "back") if c in sheets),
                 next(iter(sheets), None),
             )
+            zoom_attr = ""
             if thumb_cam:
                 _sheet_url = f"/events/{e['id']}/contact/{quote(thumb_cam)}"
-                thumb = (f'<img src="{_sheet_url}" alt="" loading="lazy">'
-                         f'<span class="hoverzoom" aria-hidden="true">'
-                         f'<img src="{_sheet_url}" alt="" loading="lazy"></span>')
+                thumb = f'<img src="{_sheet_url}" alt="" loading="lazy">'
+                zoom_attr = f' data-zoom-src="{_sheet_url}"'
             else:
                 thumb = f'<span class="thumbfallback" aria-hidden="true">{score:.0f}</span>'
             bar_w = max(0, min(100, score))
             cards.append(f"""
 <article class="card">
-  <a class="thumb" href="/events/{e['id']}" tabindex="-1" aria-hidden="true">{thumb}</a>
+  <a class="thumb" href="/events/{e['id']}" tabindex="-1" aria-hidden="true"{zoom_attr}>{thumb}</a>
   <div class="cardbody">
     <div class="cardhead">
       <div class="titlerow">{_badge(e["tier"])}{fb}
@@ -631,10 +650,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             for cam in cams
         )
         sheets = "".join(
-            f'<figure class="sheetwrap">'
+            f'<figure class="sheetwrap" data-zoom-src="/events/{event_id}/contact/{quote(cam)}">'
             f'<img class="sheet" src="/events/{event_id}/contact/{quote(cam)}" alt="{html.escape(cam)} contact sheet">'
-            f'<span class="hoverzoom" aria-hidden="true">'
-            f'<img src="/events/{event_id}/contact/{quote(cam)}" alt="" loading="lazy"></span>'
             f'<figcaption class="camlabel">{html.escape(cam)} contact sheet</figcaption></figure>'
             for cam in sorted(event["contact_sheets"], key=lambda c: (CAMERA_ORDER.get(c, 9), c))
         )
