@@ -104,6 +104,17 @@ review, label and retention, step by step.
 > demoted in PR #32; re-analyse to measure the shift) — validate recall
 > on your own footage before trusting the "likely boring" tier.
 
+**A note from the original developer:** I think this is a good start — the
+workflow above is real and daily-usable on my own library — but the project
+can definitely use more review, testing, work, and polish. I'm particularly
+interested in more video analysis development: better per-camera features,
+scoring, and calibration from labelled footage. Collaboration is welcome:
+fork, branch, and send a PR (see Development below) — I remain the
+maintainer and final reviewer/merger. The 60-second demo above is the
+easiest way to experiment without real footage, and for analysis changes
+please validate against labelled data where you can (see
+[docs/VALIDATION.md](docs/VALIDATION.md)).
+
 ## 60-second demo
 
 ```powershell
