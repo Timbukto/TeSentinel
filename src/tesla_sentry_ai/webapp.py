@@ -366,6 +366,7 @@ def _is_static_event(metrics: Any) -> bool:
 
 
 _MERGE_LOCK = threading.Lock()
+_BEST_LOCK = threading.Lock()
 
 
 def _ffmpeg_exe() -> Optional[str]:
@@ -531,6 +532,67 @@ def _display_reasons(e: dict[str, Any]) -> list[str]:
     return stored
 
 
+def _best_tile_index(gray_tiles: list) -> int:
+    """Index of the tile most different from the median tile (the odd one out)."""
+    if not gray_tiles:
+        return -1
+    if len(gray_tiles) == 1:
+        return 0
+    import numpy as np
+
+    stack = np.stack(gray_tiles)
+    median = np.median(stack, axis=0)
+    scores = [float(np.abs(t - median).mean()) for t in gray_tiles]
+    return int(max(range(len(scores)), key=lambda i: scores[i]))
+
+
+def _ensure_best_frame(sheet_path: Path, out_path: Path,
+                       aspect_w: int, aspect_h: int) -> Path:
+    """Crop the most-changed tile out of a contact sheet as the hero frame.
+
+    Sheets are 3-column grids of 320px tiles with a 22px label band per row
+    (see media.make_contact_sheet). Cached next to the sheet; analysis runs
+    may later overwrite it with a full-frame best capture of the same name.
+    """
+    if out_path.is_file() and out_path.stat().st_size > 0:
+        return out_path
+    with _BEST_LOCK:
+        if out_path.is_file() and out_path.stat().st_size > 0:
+            return out_path
+        import numpy as np
+        from PIL import Image
+
+        img = Image.open(sheet_path).convert("RGB")
+        cols = 3
+        tile_w = img.width // cols
+        tile_h = max(10, int(round(tile_w * aspect_h / max(1, aspect_w))))
+        cell_h = tile_h + 22
+        rows = max(1, round(img.height / cell_h))
+        gray_tiles: list = []
+        coords: list[tuple[int, int, int, int]] = []
+        for i in range(rows * cols):
+            x = (i % cols) * tile_w
+            y = (i // cols) * cell_h + 22
+            if y >= img.height:
+                break
+            h = min(tile_h, img.height - y)
+            if h < 10:
+                continue
+            tile = img.crop((x, y, x + tile_w, y + h))
+            small = tile.convert("L").resize((64, 42))
+            gray_tiles.append(np.asarray(small, dtype=float))
+            coords.append((x, y, x + tile_w, y + h))
+        idx = _best_tile_index(gray_tiles)
+        if idx < 0:
+            raise RuntimeError("no usable tiles in contact sheet")
+        x0, y0, x1, y1 = coords[idx]
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out_path.with_name(out_path.stem + ".part.jpg")
+        img.crop((x0, y0, x1, y1)).save(tmp, quality=88)
+        tmp.replace(out_path)
+    return out_path
+
+
 def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str, Any]]:
     """Merge 1s-binned samples into motion/proximity windows worth reviewing.
 
@@ -655,6 +717,9 @@ def _public_event(e: dict[str, Any]) -> dict[str, Any]:
         "contact_sheets": {
             cam: f"/events/{e['id']}/contact/{quote(cam)}" for cam in e["contact_sheets"]
         },
+        "best_frames": {
+            cam: f"/events/{e['id']}/best/{quote(cam)}" for cam in e["contact_sheets"]
+        },
     }
 
 
@@ -720,8 +785,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             zoom_attr = ""
             if thumb_cam:
                 _sheet_url = f"/events/{e['id']}/contact/{quote(thumb_cam)}"
-                thumb = f'<img src="{_sheet_url}" alt="" loading="lazy">'
-                zoom_attr = f' data-zoom-src="{_sheet_url}"'
+                _best_url = f"/events/{e['id']}/best/{quote(thumb_cam)}"
+                thumb = (f'<img src="{_best_url}" alt="" loading="lazy" '
+                         f"onerror=\"this.onerror=null;this.src='{_sheet_url}'\">")
+                zoom_attr = f' data-zoom-src="{_best_url}"'
             else:
                 thumb = f'<span class="thumbfallback" aria-hidden="true">{score:.0f}</span>'
             bar_w = max(0, min(100, score))
@@ -928,7 +995,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         focus_tabs = "".join(
             f'<button type="button" class="focustab{" active" if cam == best_cam else ""}" '
             f'data-focus-cam="{html.escape(cam)}" aria-selected="{"true" if cam == best_cam else "false"}">'
-            + (f'<img src="/events/{event_id}/contact/{quote(cam)}" alt="" loading="lazy">'
+            + (f'<img src="/events/{event_id}/best/{quote(cam)}" alt="" loading="lazy" '
+               f'onerror="this.onerror=null;this.src=&quot;/events/{event_id}/contact/{quote(cam)}&quot;">'
                if cam in (event["contact_sheets"] or {})
                else f'<span aria-hidden="true">{html.escape(cam[:2].upper())}</span>')
             + f'<span>{html.escape(CAMERA_LABELS.get(cam, cam))}</span><small>{len(cam_data[cam]["segments"])} seg</small></button>'
@@ -1149,6 +1217,32 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         return FileResponse(path, media_type="video/mp4", filename=path.name)
+
+    @app.get("/events/{event_id}/best/{camera}")
+    def serve_best(event_id: int, camera: str):
+        event = lib.load_one(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="event not found")
+        cam_files = [f for f in event["files"] if f["camera"] == camera]
+        if not cam_files:
+            raise HTTPException(status_code=404, detail="camera not found for event")
+        best_path = lib.library / "analysis" / f"event-{event_id}" / f"best_{camera}.jpg"
+        if best_path.is_file():
+            return FileResponse(best_path, media_type="image/jpeg")
+        sheet = (event.get("contact_sheets") or {}).get(camera)
+        if not sheet:
+            raise HTTPException(status_code=404, detail="no contact sheet for camera")
+        sheet_path = Path(sheet).resolve()
+        if not sheet_path.is_relative_to(lib.library) or not sheet_path.is_file():
+            raise HTTPException(status_code=404, detail="contact sheet missing on disk")
+        first = cam_files[0]
+        aw = int(first.get("width") or 1448)
+        ah = int(first.get("height") or 938)
+        try:
+            path = _ensure_best_frame(sheet_path, best_path, aw, ah)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"best frame unavailable: {exc}") from exc
+        return FileResponse(path, media_type="image/jpeg")
 
     @app.get("/events/{event_id}/contact/{camera}")
     def serve_contact(event_id: int, camera: str):

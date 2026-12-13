@@ -317,6 +317,7 @@ def analyze_event(
         if seg_dur:
             duration_by_cam[cam] = offset + seg_dur
 
+    best_frames: dict[str, str] = {}
     for cam, samples in samples_by_cam.items():
         camera_metrics[cam] = summarize_camera(samples) if samples else {"samples": 0}
         kept = [s for s in samples if s.get("frame") is not None]
@@ -327,6 +328,28 @@ def analyze_event(
         )
         if sheet:
             contact_sheets[cam] = str(sheet)
+        if kept:
+            # Most interesting single frame (queue/detail hero thumbnail):
+            # largest close person box when detected, else biggest change.
+            dets_list = per_camera_detections.get(cam) or []
+
+            def _best_score(idx: int, _kept=kept, _dets=dets_list) -> tuple[float, float]:
+                person_area = 0.0
+                if idx < len(_dets):
+                    person_area = max(
+                        (float(d.get("area_fraction") or 0.0) for d in _dets[idx]
+                         if d.get("label") == "person"),
+                        default=0.0,
+                    )
+                return (person_area, float(_kept[idx].get("mean_diff") or 0.0))
+
+            best_idx = max(range(len(kept)), key=_best_score)
+            try:
+                best_path = out_dir / f"best_{cam}.jpg"
+                if media._cv2().imwrite(str(best_path), kept[best_idx]["frame"]):
+                    best_frames[cam] = str(best_path)
+            except Exception:
+                pass
 
     # Compact 1-second-binned series so scoring/trimming can be revisited
     # offline (peak-window review, threshold tuning) without re-decoding.
@@ -369,6 +392,7 @@ def analyze_event(
         "detector_boost": round(boost, 2),
         "detector": det_features,
         "detector_by_camera": det_by_cam,
+        "best_frames": best_frames,
         "contact_sheets": contact_sheets,
         "segments": segment_summaries,
         "series": series,

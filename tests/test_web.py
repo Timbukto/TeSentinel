@@ -176,6 +176,7 @@ class TestWebUi(unittest.TestCase):
 
     def test_static_and_peak_helpers(self):
         from tesla_sentry_ai.webapp import (
+            _best_tile_index,
             _bulk_eligible,
             _camera_person_reasons,
             _display_reasons,
@@ -185,6 +186,14 @@ class TestWebUi(unittest.TestCase):
             _is_static_event,
             _peak_windows,
         )
+
+        import numpy as np
+
+        tiles = [np.zeros((42, 64)), np.zeros((42, 64)),
+                 np.full((42, 64), 255.0), np.zeros((42, 64))]
+        self.assertEqual(_best_tile_index(tiles), 2)
+        self.assertEqual(_best_tile_index([]), -1)
+        self.assertEqual(_best_tile_index(tiles[:1]), 0)
 
         self.assertTrue(_is_reanalysed({"metrics": {"series": {"front": [[0, 1, 2]]}}}))
         self.assertFalse(_is_reanalysed({"metrics": {"series": {}}}))
