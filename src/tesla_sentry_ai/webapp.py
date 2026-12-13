@@ -138,7 +138,7 @@ input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--ambe
 .moments{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
 .moments .mlabel{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 .moments button{font-size:12px;font-variant-numeric:tabular-nums;border-color:#7a5a1e;background:#2a2113}
-.controls.simple{position:fixed;top:auto;right:16px;bottom:16px;z-index:40;margin:0;background:rgba(23,25,29,.95);box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.controls.simple{position:static;margin:0 0 12px}
 .speedbtns{display:inline-flex;gap:6px;align-items:center}
 .speedbtns button.active{border-color:var(--amber);background:var(--panel2);color:var(--amber)}
 .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
