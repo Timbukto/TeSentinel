@@ -384,6 +384,25 @@ def _merged_path(library: Path, event_id: int, camera: str,
     return out
 
 
+def _is_guidance_exemplar(e: dict[str, Any]) -> bool:
+    """Labelled footage worth keeping (for now) as detection-calibration exemplars:
+    human/score disagreement, or a novel subject class (animal/bike) in an
+    event the user found at least somewhat interesting. Bulk removal skips
+    these; explicit single-event removal remains the owner's choice."""
+    verdict = e.get("latest_feedback")
+    if not verdict or verdict == "boring":
+        if verdict == "boring" and e.get("tier") == "review":
+            return True
+        return False
+    if verdict in ("somewhat_interesting", "interesting") and e.get("tier") in (
+            "likely_boring", "brief_look"):
+        return True
+    counts = ((e.get("metrics") or {}).get("detector") or {}).get("counts_by_label") or {}
+    novel = any(int(counts.get(k) or 0) > 0
+                for k in ("dog", "cat", "bicycle", "motorcycle", "bird"))
+    return bool(novel and verdict in ("somewhat_interesting", "interesting", "very_interesting"))
+
+
 def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str, Any]]:
     """Merge 1s-binned samples into motion/proximity windows worth reviewing.
 
@@ -592,13 +611,14 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             if e.get("latest_feedback")
             and e["latest_feedback"] != "very_interesting"
             and e.get("latest_concern") in ("none", "low")
+            and not _is_guidance_exemplar(e)
         ]
         bulk_html = ""
         if eligible:
             bulk_html = (
                 '<form method="post" action="/remove-eligible" '
                 f"onsubmit=\"return confirm('Remove {len(eligible)} labelled routine events to trash? "
-                "Very-interesting, medium/high-concern and unlabelled events are kept.')\">"
+                "Very-interesting, medium/high-concern, guidance-exemplar and unlabelled events are kept.')\">"
                 f'<button type="submit" class="dangerbtn">Remove {len(eligible)} labelled routine events</button></form>'
             )
         body = f"""
@@ -915,15 +935,18 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 
     @app.post("/remove-eligible")
     def post_remove_eligible():
-        # Bulk retention rule: only labelled events with concern none/low
-        # and verdict below very_interesting are removed. Unlabelled,
-        # very-interesting, and medium/high-concern events are always kept.
+        # Bulk retention rule: keep pixels only for very-interesting,
+        # medium/high-concern, unlabelled, and guidance-exemplar events
+        # (label/score disagreements, novel subjects). Everything else
+        # labelled routine goes to trash; its data stays in the DB.
         for e in lib.load_all():
             if not e.get("latest_feedback"):
                 continue
             if e["latest_feedback"] == "very_interesting":
                 continue
             if e.get("latest_concern") not in ("none", "low"):
+                continue
+            if _is_guidance_exemplar(e):
                 continue
             try:
                 library_manage.remove_event(lib.library, str(e["id"]), db_path=lib.db_path)

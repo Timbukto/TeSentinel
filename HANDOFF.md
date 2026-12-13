@@ -86,6 +86,14 @@ no system ffmpeg needed). Optional extras: `[ml]`, `[web]`, `[dev]`.
   that one event folder (fresh token if needed), then ingest that single
   event folder (`--source <event-folder>`). Do not bulk-decrypt
   `RecentClips`/`SavedClips` for this.
+- **Retention rule (owner, 2026-12-12):** do not save footage unless it
+  is super-interesting, genuine vandalism concern, or a guidance
+  exemplar (label/score disagreement or novel subject that improves
+  future detection). Everything else goes to the 30-day trash on
+  labelling; labels/metrics/series stay in the DB. Interest is judged
+  separately from concern: routine foot traffic at a familiar spot is
+  boring even with people present; animals/inattentive-to-attentive
+  cyclists can be (somewhat) interesting with no/low concern.
 
 ## Bias guardrails (important — do not violate on resume)
 

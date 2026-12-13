@@ -233,8 +233,11 @@ library database:
   work from the retained metrics/labels. The queue's bulk action
   removes every event you've labelled routine (concern none/low and
   below very-interesting) in one go — unlabelled events are never
-  bulk-removed. Intended retention: keep only very-interesting or
-  genuine-concern footage long-term
+  bulk-removed. Intended retention: keep only very-interesting,
+  genuine-concern, or guidance-exemplar footage (label/score
+  disagreements and novel subjects that teach the filters) long-term;
+  everything else is trashed, with its label/metric data retained in
+  the DB for calibration
 - `GET /api/events` and `/healthz` for scripting; video served with HTTP
   range support so seeking is responsive
 
