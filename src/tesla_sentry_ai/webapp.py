@@ -360,6 +360,14 @@ def _is_reanalysed(e: dict[str, Any]) -> bool:
     return any(series.values())
 
 
+def _migration_complete(events: list[dict[str, Any]]) -> bool:
+    """True when every analysed event carries series data. The transitional
+    Re-analysed badge only shows while this is False; afterwards new
+    analyses are correct by construction and the tag would be noise."""
+    analysed = [e for e in events if e.get("score") is not None]
+    return bool(analysed) and all(_is_reanalysed(e) for e in analysed)
+
+
 def _is_static_event(metrics: Any) -> bool:
     """True when no camera ever changed much — a locked-off, empty shot."""
     cams = ((metrics or {}).get("cameras") or {})
@@ -813,7 +821,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             if _greasons:
                 fb += (f'<span class="badge guidance" '
                        f'title="{html.escape("; ".join(_greasons))}">Guidance exemplar</span>')
-            if _is_reanalysed(e):
+            if _is_reanalysed(e) and not _migration_complete(events):
                 fb += '<span class="badge reanalysed">Re-analysed</span>'
             sheets = e.get("contact_sheets") or {}
             thumb_cam = next(
@@ -855,6 +863,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 "Very-interesting, medium/high-concern, guidance-exemplar and unlabelled events are kept.')\">"
                 f'<button type="submit" class="dangerbtn">Remove {len(eligible)} labelled routine events</button></form>'
             )
+        reanalysed_stat_html = (
+            f'<span class="stat"><b>{sum(1 for e in events if _is_reanalysed(e))}</b> re-analysed</span>'
+            if not _migration_complete(events) else ""
+        )
         body = f"""
 <header class="head">
   <p class="eyebrow">Tesla Sentry AI · Local review</p>
@@ -866,7 +878,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <a class="stat" href="/?tier=brief_look">Brief look <b>{counts.get('brief_look', 0)}</b></a>
     <a class="stat" href="/?tier=likely_boring">Likely boring <b>{counts.get('likely_boring', 0)}</b></a>
     <a class="stat" href="/?tier=unanalysed">Not analysed <b>{counts.get('unanalysed', 0)}</b></a>
-    <span class="stat"><b>{sum(1 for e in events if _is_reanalysed(e))}</b> re-analysed</span>
+    {reanalysed_stat_html}
   </div>
   <p class="sub">Ranking suggestion only — original footage is never deleted by this tool.
   Work the REVIEW tier first; label events interesting / boring / unsure as you go.</p>
@@ -901,6 +913,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 </header>"""
             return _page(f"Event #{event_id} {event['name']} (removed)", body, wide=True)
         ordered = lib.load_all()
+        _migration_done = _migration_complete(ordered)
         idx = next((i for i, e in enumerate(ordered) if e["id"] == event_id), None)
         prev_link = (f'<a href="/events/{ordered[idx-1]["id"]}">← #{ordered[idx-1]["id"]} '
                      f'{html.escape(ordered[idx-1]["name"])}</a>') if idx and idx > 0 else ""
@@ -1102,7 +1115,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 <header class="head">
   <p class="eyebrow">Sentry event</p>
   <div class="titlerow">{_badge(event["tier"])}
-    {'<span class="badge reanalysed">Re-analysed</span>' if _is_reanalysed(event) else ''}
+    {'<span class="badge reanalysed">Re-analysed</span>' if _is_reanalysed(event) and not _migration_done else ''}
     <h1>#{event['id']} {html.escape(event['name'])}</h1>
   </div>
   {_evt_time_html}

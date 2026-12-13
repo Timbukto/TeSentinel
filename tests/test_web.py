@@ -204,6 +204,7 @@ class TestWebUi(unittest.TestCase):
             _guidance_reasons,
             _is_guidance_exemplar,
             _is_reanalysed,
+            _migration_complete,
             _is_static_event,
             _peak_windows,
         )
@@ -225,6 +226,12 @@ class TestWebUi(unittest.TestCase):
         self.assertTrue(_is_reanalysed({"metrics": {"series": {"front": [[0, 1, 2]]}}}))
         self.assertFalse(_is_reanalysed({"metrics": {"series": {}}}))
         self.assertFalse(_is_reanalysed({"metrics": {}}))
+        done_ev = {"score": 50, "metrics": {"series": {"front": [[0, 1, 2]]}}}
+        todo_ev = {"score": 50, "metrics": {}}
+        new_ev = {"score": None, "metrics": {}}
+        self.assertTrue(_migration_complete([done_ev, new_ev]))
+        self.assertFalse(_migration_complete([done_ev, todo_ev]))
+        self.assertFalse(_migration_complete([]))
 
         def ev(verdict, tier, counts=None, concern="none", whole=True):
             return {"latest_feedback": verdict, "latest_concern": concern,
