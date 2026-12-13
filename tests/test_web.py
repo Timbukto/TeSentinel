@@ -181,6 +181,36 @@ class TestWebUi(unittest.TestCase):
         self.client.post(f"/events/{self.event_id}/restore")
         self.assertIn("2026-01-01_10-00-00", self.client.get("/").text)
 
+        # Door tag: angle cannot confirm/deny contact — label is preserved
+        # and badged in queue + detail.
+        self.client.post(f"/events/{self.event_id}/feedback", data={
+            "verdict": "somewhat_interesting", "concern": "medium",
+            "camera": "left_pillar", "tag": "possible_ding",
+            "note": "door opens toward me, can't tell"})
+        self.assertIn("Possible ding?", self.client.get("/").text)
+        tagged = self.client.get(f"/events/{self.event_id}")
+        self.assertIn("Possible ding", tagged.text)
+        self.assertIn("badge possding", tagged.text)
+        self.assertIn("door opens toward me", tagged.text)
+        with db.connect(db.default_db_path(self.library)) as conn:
+            db.init_db(conn)
+            row = conn.execute(
+                "SELECT tag FROM feedback ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertEqual(row["tag"], "possible_ding")
+
+        # Definite ding (contact visible): badged, and removal is blocked.
+        self.client.post(f"/events/{self.event_id}/feedback", data={
+            "verdict": "interesting", "concern": "high",
+            "camera": "left_pillar", "tag": "definite_ding",
+            "note": "door edge hits my panel"})
+        self.assertIn("Door ding!", self.client.get("/").text)
+        self.assertIn("Door ding — contact visible",
+                      self.client.get(f"/events/{self.event_id}").text)
+        r = self.client.post(f"/events/{self.event_id}/remove", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], f"/events/{self.event_id}")
+        self.assertIn("2026-01-01_10-00-00", self.client.get("/").text)
+
         # Very-interesting / high-concern labels block removal entirely.
         self.client.post(
             f"/events/{self.event_id}/feedback",
@@ -272,6 +302,7 @@ class TestWebUi(unittest.TestCase):
             _sheet_tile_height,
             _camera_person_reasons,
             _display_reasons,
+            _guidance_patterns,
             _guidance_reasons,
             _is_guidance_exemplar,
             _is_reanalysed,
@@ -312,9 +343,9 @@ class TestWebUi(unittest.TestCase):
         self.assertFalse(_migration_complete([done_ev, todo_ev]))
         self.assertFalse(_migration_complete([]))
 
-        def ev(verdict, tier, counts=None, concern="none", whole=True):
+        def ev(verdict, tier, counts=None, concern="none", whole=True, tags=None):
             return {"latest_feedback": verdict, "latest_concern": concern,
-                    "has_whole_event_feedback": whole, "tier": tier,
+                    "has_whole_event_feedback": whole, "tier": tier, "tags": tags or [],
                     "metrics": {"detector": {"counts_by_label": counts or {}}}}
 
         # Guidance exemplars: disagreement cases and novel subjects.
@@ -342,6 +373,21 @@ class TestWebUi(unittest.TestCase):
         self.assertFalse(_bulk_eligible(ev("boring", "likely_boring", whole=False), labelled))
         self.assertFalse(_bulk_eligible(ev("very_interesting", "review"), labelled))
         self.assertFalse(_bulk_eligible(ev("boring", "review", concern="high"), labelled))
+        # Possible-ding tags are their own guidance pattern.
+        ding = ev("somewhat_interesting", "review", tags=["possible_ding"])
+        self.assertIn("possible_ding", _guidance_patterns(ding))
+        self.assertFalse(_bulk_eligible(ding, [ding]))
+        ding_set = [ding,
+                    ev("somewhat_interesting", "review", tags=["possible_ding"]),
+                    ev("interesting", "review", tags=["possible_ding"])]
+        self.assertTrue(_bulk_eligible(ding, ding_set))
+        # Definite dings are evidence: never bulk-eligible, regardless of count.
+        def_ev = ev("interesting", "review", tags=["definite_ding"])
+        self.assertIn("definite_ding", _guidance_patterns(def_ev))
+        def_set = [def_ev,
+                   ev("interesting", "review", tags=["definite_ding"]),
+                   ev("interesting", "review", tags=["definite_ding"])]
+        self.assertFalse(_bulk_eligible(def_ev, def_set))
 
         static = {"cameras": {"front": {"max_pct_changed": 10, "peak_diff": 3}}}
         busy = {"cameras": {"front": {"max_pct_changed": 45, "peak_diff": 21}}}

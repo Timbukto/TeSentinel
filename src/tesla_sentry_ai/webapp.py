@@ -54,6 +54,14 @@ VERDICT_LABELS = {
     "unsure": "Unsure",
 }
 CONCERNS = {"none", "low", "medium", "high", "unknown"}
+FEEDBACK_TAGS = {"possible_ding", "door_no_risk", "definite_ding"}
+TAG_LABELS = {
+    "possible_ding": "Possible ding — can't tell",
+    "door_no_risk": "Door open — no risk",
+    "definite_ding": "Door ding — contact visible",
+}
+TAG_BADGE_CLASSES = {"possible_ding": "possding", "door_no_risk": "norisk",
+                     "definite_ding": "defding"}
 # Event-level aggregation across whole-event and per-camera labels:
 # interest = max ranked verdict (unsure never outranks a real judgement),
 # concern = max ranked known concern. Latest-wins hid e.g. a cat seen in
@@ -118,6 +126,9 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .concern-medium{background:#854d0e;color:#fff}.concern-high{background:#b91c1c;color:#fff}
 .guidance{background:#2a2113;color:#f5c66b;border:1px solid #7a5a1e}
 .erratic{background:#7f1d1d;color:#fecaca;border:1px solid #b91c1c}
+.possding{background:#854d0e;color:#fff}
+.norisk{background:#374151;color:#d1d5db}
+.defding{background:#b91c1c;color:#fff}
 .segbar button.erraticseg{border-color:#b91c1c;background:#2a1215}
 .moments button.erraticbtn{border-color:#b91c1c;background:#2a1215}
 #camwrap.erratic-only .moments button:not(.erraticbtn){display:none}
@@ -467,6 +478,12 @@ def _guidance_patterns(e: dict[str, Any]) -> set[str]:
             int(counts.get(k) or 0) > 0
             for k in ("dog", "cat", "bicycle", "motorcycle", "bird")):
         patterns.add("novel")
+    tags = set(e.get("tags") or [])
+    tags |= {fb.get("tag") for fb in (e.get("feedback") or []) if fb.get("tag")}
+    if "possible_ding" in tags:
+        patterns.add("possible_ding")
+    if "definite_ding" in tags:
+        patterns.add("definite_ding")
     return patterns
 
 
@@ -486,6 +503,10 @@ def _guidance_reasons(e: dict[str, Any]) -> list[str]:
                  for k in ("dog", "cat", "bicycle", "motorcycle", "bird")}
         novel = {k: v for k, v in novel.items() if v > 0}
         reasons.append("novel subject detected: " + ", ".join(f"{k}×{v}" for k, v in novel.items()))
+    if "possible_ding" in patterns:
+        reasons.append("possible door ding — angle cannot confirm or deny contact")
+    if "definite_ding" in patterns:
+        reasons.append("confirmed door contact visible in footage")
     return reasons
 
 
@@ -510,6 +531,8 @@ def _bulk_eligible(e: dict[str, Any], labelled_events: list[dict[str, Any]]) -> 
         return False
     if e["latest_feedback"] == "very_interesting":
         return False
+    if "definite_ding" in (e.get("tags") or []):
+        return False  # confirmed contact is evidence footage, never bulk-removed
     if e.get("latest_concern") not in ("none", "low"):
         return False
     patterns = _guidance_patterns(e)
@@ -821,7 +844,7 @@ class Library:
         files.sort(key=lambda f: (CAMERA_ORDER.get(f["camera"], 9), f["filename"]))
         feedback = [
             dict(fb) for fb in conn.execute(
-                "SELECT verdict, concern, camera, note, created_at FROM feedback WHERE event_id = ?"
+                "SELECT verdict, concern, camera, tag, note, created_at FROM feedback WHERE event_id = ?"
                 " ORDER BY id DESC", (int(row["id"]),),
             ).fetchall()
         ]
@@ -851,6 +874,8 @@ class Library:
             "feedback": feedback,
             "latest_feedback": _agg_verdict,
             "latest_concern": _agg_concern,
+            "tags": [t for t in ("possible_ding", "door_no_risk", "definite_ding")
+                     if any(fb.get("tag") == t for fb in feedback)],
             "has_whole_event_feedback": any(not fb.get("camera") for fb in feedback),
             "removed_at": row["removed_at"] if "removed_at" in row.keys() else None,
             "contact_sheets": metrics.get("contact_sheets") or {},
@@ -883,7 +908,8 @@ class Library:
             return dict(row) if row else None
 
     def add_feedback(self, event_id: int, verdict: str, note: str,
-                     concern: str | None = None, camera: str | None = None) -> bool:
+                     concern: str | None = None, camera: str | None = None,
+                     tag: str | None = None) -> bool:
         with db.connect(self.db_path) as conn:
             db.init_db(conn)
             exists = conn.execute("SELECT 1 FROM events WHERE id = ?", (event_id,)).fetchone()
@@ -891,7 +917,7 @@ class Library:
                 return False
             db.add_feedback(conn, event_id, verdict, note or None,
                             concern=concern if concern != "unknown" else None,
-                            camera=camera or None)
+                            camera=camera or None, tag=tag or None)
             return True
 
 
@@ -905,6 +931,7 @@ def _public_event(e: dict[str, Any]) -> dict[str, Any]:
         "latest_feedback": e["latest_feedback"],
         "latest_concern": e.get("latest_concern"),
         "has_whole_event_feedback": bool(e.get("has_whole_event_feedback")),
+        "tags": e.get("tags") or [],
         "removed_at": e.get("removed_at"),
         "videos": [
             {
@@ -980,6 +1007,12 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 fb += '<span class="badge reanalysed">Re-analysed</span>'
             if _is_erratic(e):
                 fb += '<span class="badge erratic">Erratic</span>'
+            if "definite_ding" in (e.get("tags") or []):
+                fb += '<span class="badge defding">Door ding!</span>'
+            if "possible_ding" in (e.get("tags") or []):
+                fb += '<span class="badge possding">Possible ding?</span>'
+            if "door_no_risk" in (e.get("tags") or []):
+                fb += '<span class="badge norisk">Door: no risk</span>'
             thumb_cam = _thumb_cam(e)
             zoom_attr = ""
             if thumb_cam:
@@ -1245,6 +1278,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             f'{html.escape(VERDICT_LABELS.get(fb["verdict"], fb["verdict"]))}</span>'
             + (f' <span class="badge concern-{html.escape(fb["concern"])}">Concern: {html.escape(fb["concern"])}</span>'
                if fb.get("concern") else "")
+            + (f' <span class="badge {TAG_BADGE_CLASSES[fb["tag"]]}">{html.escape(TAG_LABELS[fb["tag"]])}</span>'
+               if fb.get("tag") in TAG_LABELS else "")
             + f' {html.escape(fb.get("note") or "")} <small>{html.escape(str(fb.get("created_at") or ""))}</small></li>'
             for fb in event["feedback"]
         ) or "<li>None yet</li>"
@@ -1256,7 +1291,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         bar_w = max(0, min(100, score))
         _latest_fb = event["feedback"][0] if event.get("feedback") else {}
         _can_remove = (_latest_fb.get("verdict") != "very_interesting"
-                       and _latest_fb.get("concern") != "high")
+                       and _latest_fb.get("concern") != "high"
+                       and "definite_ding" not in (event.get("tags") or []))
         if _can_remove:
             remove_form_html = (
                 f'<form class="feedbackform" method="post" action="/events/{event_id}/remove" '
@@ -1367,7 +1403,11 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       (animal, cyclist attending the car, unusual action) — interesting does not mean threatening.
       Use Concern for vandalism/damage risk only. Leave Camera on Whole event normally — pick an
       angle only to flag a false alarm there or a subject only that angle shows. You never need to
-      grade every angle.</p>
+      grade every angle. Tag a possible door ding when the angle can't confirm or deny
+      contact; tag door-no-risk when the geometry rules contact out, and definite ding only
+      when contact is actually visible. Rewatching can't
+      resolve a possible ding — tag it, note the angle/time, and move on; no need to
+      go check the car each time.</p>
       <form class="feedbackform" method="post" action="/events/{event_id}/feedback">
         <label>Camera <select name="camera">
           <option value="" selected>Whole event</option>
@@ -1385,7 +1425,12 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
           <option value="low">Low</option>
           <option value="medium">Medium</option>
           <option value="high">High</option></select></label>
-        <label>Note <input name="note" size="40" placeholder="what caught your eye? e.g. cat, biker (low threat), owner cleaning…"></label>
+        <label>Tag <select name="tag">
+          <option value="" selected>None</option>
+          <option value="possible_ding">Possible door ding — can't tell</option>
+          <option value="door_no_risk">Door open — no risk</option>
+          <option value="definite_ding">Door ding — contact visible</option></select></label>
+        <label>Note <input name="note" size="40" placeholder="what caught your eye? e.g. cat, biker (low threat), possible door ding?, owner cleaning…"></label>
         <button type="submit">Save feedback</button>
       </form>
       {remove_form_html}
@@ -1407,14 +1452,18 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 
     @app.post("/events/{event_id}/feedback")
     def post_feedback(event_id: int, verdict: str = Form(...), note: str = Form(default=""),
-                      concern: str = Form(default="unknown"), camera: str = Form(default="")):
+                      concern: str = Form(default="unknown"), camera: str = Form(default=""),
+                      tag: str = Form(default="")):
         if verdict not in VERDICTS:
             raise HTTPException(status_code=400, detail=f"invalid verdict {verdict!r}")
         if concern not in CONCERNS:
             raise HTTPException(status_code=400, detail=f"invalid concern {concern!r}")
         if camera and camera not in CAMERA_ORDER:
             raise HTTPException(status_code=400, detail=f"invalid camera {camera!r}")
-        if not lib.add_feedback(event_id, verdict, note, concern=concern, camera=camera or None):
+        if tag and tag not in FEEDBACK_TAGS:
+            raise HTTPException(status_code=400, detail=f"invalid tag {tag!r}")
+        if not lib.add_feedback(event_id, verdict, note, concern=concern, camera=camera or None,
+                                tag=tag or None):
             raise HTTPException(status_code=404, detail="event not found")
         return RedirectResponse(url=f"/events/{event_id}", status_code=303)
 
@@ -1424,7 +1473,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         if event is None:
             raise HTTPException(status_code=404, detail="event not found")
         latest = event["feedback"][0] if event.get("feedback") else {}
-        if latest.get("verdict") == "very_interesting" or latest.get("concern") == "high":
+        if (latest.get("verdict") == "very_interesting" or latest.get("concern") == "high"
+                or "definite_ding" in (event.get("tags") or [])):
             # Removal is for no-vandalism, not-very-interesting footage only;
             # the saved label is never rewritten to justify deletion.
             return RedirectResponse(url=f"/events/{event_id}", status_code=303)

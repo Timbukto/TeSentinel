@@ -225,6 +225,45 @@ Add a short note (“cat in right repeater”, “owner cleaning”, “biker �
 
 You do **not** need to label everything. ~20 diverse events (including the lowest-scored ones — that’s where surprises hide) is enough for a first calibration. Labels persist forever and survive re-scores; you will not rewatch labelled events unless you choose to.
 
+#### Gray zone: possible door dings and unprovable contact
+
+A neighbouring door swinging toward your car is the hardest case in this
+domain: the variance is slight, a heavy ding may jolt the cameras but most
+won't, and at fisheye resolution/angles like contact vs. a 5 cm near-miss
+often cannot be proven from pixels alone. **Do not force a binary call.**
+Use **Concern = Medium** with a note (“possible door ding, left side
+~12:38”) whenever contact is plausible but unprovable — absence of proof
+at this resolution is not proof of absence.
+
+The retention rules already protect gray cases: medium-concern events are
+never bulk-removed, and event concern aggregates to the maximum, so a later
+discovery can upgrade it — if you find a scratch weeks later, search the
+queue by date, re-label that event **High** with a “scratch found later”
+note, and both judgements stay in the history. Conversely, only your
+explicit single-event removal can clear a gray event, never a bulk sweep.
+
+Use the door tags to separate the two geometry cases:
+
+- **Possible ding** — an adjacent door opens toward your car but the
+  angle/resolution cannot confirm or deny contact. Pair with
+  Concern = Medium. Bulk-protected as a guidance exemplar until that
+  pattern has ≥3 labelled examples. Watching the clip again cannot
+  resolve it, and it does not mean going to inspect the car — the tag
+  simply preserves the uncertainty (and, via medium concern, the footage)
+  until corroborating evidence appears or the pattern retires.
+- **Door open — no risk** — the geometry rules contact out (door opens
+  away, too far away, or on the far side). Can be labelled boring with
+  confidence.
+- **Definite ding** — contact is actually visible (door edge meets your
+  panel, sync jolt). Pair with Concern = High. This is evidence footage:
+  never bulk-removed, and the gold-standard exemplar any future ding
+  detector must validate against.
+
+Future detection work (e.g. synchronised same-side frame spikes in the
+stored series) will be validated against exactly these medium/high-labelled
+gray cases before being trusted — there is deliberately no speculative
+ding-detector ahead of labelled examples.
+
 ## 7. Retention: save almost nothing, safely
 
 Intended long-term rule: **keep footage only if it is very interesting, a genuine concern, or a guidance exemplar** (a label/score disagreement or novel subject that teaches the filters — protected from *bulk* removal until its pattern has ≥3 labelled examples, then it retires like the rest).

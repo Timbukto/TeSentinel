@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS feedback (
     verdict TEXT NOT NULL,
     concern TEXT,
     camera TEXT,
+    tag TEXT,
     note TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -98,6 +99,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE feedback ADD COLUMN concern TEXT")
     if "camera" not in fb_cols:
         conn.execute("ALTER TABLE feedback ADD COLUMN camera TEXT")
+    if "tag" not in fb_cols:
+        conn.execute("ALTER TABLE feedback ADD COLUMN tag TEXT")
     conn.execute(
         "INSERT INTO meta(key, value) VALUES('schema_version','1') "
         "ON CONFLICT(key) DO NOTHING"
@@ -228,10 +231,10 @@ def update_file_probe(conn: sqlite3.Connection, file_id: int, probe: dict) -> No
 
 def add_feedback(conn: sqlite3.Connection, event_id: int, verdict: str,
                  note: Optional[str] = None, concern: Optional[str] = None,
-                 camera: Optional[str] = None) -> int:
+                 camera: Optional[str] = None, tag: Optional[str] = None) -> int:
     cur = conn.execute(
-        "INSERT INTO feedback(event_id, verdict, concern, camera, note) VALUES (?, ?, ?, ?, ?)",
-        (event_id, verdict, concern, camera or None, note),
+        "INSERT INTO feedback(event_id, verdict, concern, camera, tag, note) VALUES (?, ?, ?, ?, ?, ?)",
+        (event_id, verdict, concern, camera or None, tag or None, note),
     )
     return int(cur.lastrowid)
 

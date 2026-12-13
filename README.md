@@ -129,6 +129,10 @@ was triggered by activity; proximity, dwell and novelty for that spot are.
   in the angle where they happened. Times are 12-hour wall-clock.
 - **Label interest × concern** (whole-event by default; per-camera only to
   flag a false alarm or an angle-only subject — never grade every angle).
+  Door tags separate possible dings (angle can't confirm/deny — watching
+  again won't resolve them, and they don't mean going to inspect the car),
+  door-open/no-risk (geometry rules contact out), and definite dings
+  (contact visible — kept as evidence, never bulk-removed).
 - **Remove routine footage** with the labelled-bulk action; the 30-day
   trash is restorable, and labels/metrics stay in the DB for calibration.
 
