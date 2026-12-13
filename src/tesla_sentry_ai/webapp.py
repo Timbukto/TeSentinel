@@ -126,6 +126,12 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .concern-medium{background:#854d0e;color:#fff}.concern-high{background:#b91c1c;color:#fff}
 .guidance{background:#2a2113;color:#f5c66b;border:1px solid #7a5a1e}
 .erratic{background:#7f1d1d;color:#fecaca;border:1px solid #b91c1c}
+.violent{background:#7f1d1d;color:#fecaca;border:1px solid #b91c1c}
+.sustained{background:#713f12;color:#fde68a}
+.segbar button.violentseg{border-color:#b91c1c;background:#2a1215}
+.segbar button.sustainedseg{border-color:#f59e0b}
+.moments button.violentbtn{border-color:#b91c1c;background:#2a1215}
+.moments button.sustainedbtn{border-color:#f59e0b;background:#2a2113}
 .possding{background:#854d0e;color:#fff}
 .norisk{background:#374151;color:#d1d5db}
 .defding{background:#b91c1c;color:#fff}
@@ -772,18 +778,28 @@ def _similar_events(events: list[dict[str, Any]], anchor: dict[str, Any],
     return out
 
 
-def _is_erratic(e: dict[str, Any]) -> bool:
-    """Erratic-activity guard for same-spot bulk labelling: a *sustained*
-    person presence (longest run >=25 sampled frames ~25s) or a violent
-    frame change (>=85% of frame). Brief close passers-by are routine in
-    busy lots and do not protect an event from bulk labelling."""
+def _is_violent(e: dict[str, Any]) -> bool:
+    """Singular excessive moment: >=85% of a camera frame changed at once."""
+    return any(
+        float(cm.get("max_pct_changed") or 0) >= 85
+        for cm in ((e.get("metrics") or {}).get("cameras") or {}).values()
+    )
+
+
+def _is_sustained(e: dict[str, Any]) -> bool:
+    """Close person lingering: longest run >=25 sampled frames with a
+    large close box (>=25% of frame). A distant person merely present for
+    a long stretch in a busy lot is routine, not sustained presence."""
     det = (e.get("metrics") or {}).get("detector") or {}
-    if int(det.get("longest_streak_samples") or 0) >= 25:
-        return True
-    for cam_metrics in ((e.get("metrics") or {}).get("cameras") or {}).values():
-        if float(cam_metrics.get("max_pct_changed") or 0) >= 85:
-            return True
-    return False
+    return (int(det.get("longest_streak_samples") or 0) >= 25
+            and float(det.get("max_area_fraction") or 0) >= 0.25)
+
+
+def _is_erratic(e: dict[str, Any]) -> bool:
+    """Umbrella guard (same-spot bulk labelling, Erratic-only filter):
+    violent spike OR sustained close presence. Brief close passers-by in
+    busy lots are routine moments and do not protect an event."""
+    return _is_violent(e) or _is_sustained(e)
 
 
 def _eligible_similar(anchor: dict[str, Any], events: list[dict[str, Any]],
@@ -835,14 +851,16 @@ def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str
                 "person_bins": 1 if person_area > 0 else 0,
             })
     for w in windows:
-        # Erratic = violent change, or a close person lingering (busy-lot
-        # brief passers-by are routine moments, not erratic ones).
-        w["erratic"] = bool(
-            w["peak_pct"] >= 85
-            or (w["max_person_area"] >= 0.25 and w["person_bins"] >= 5)
-        )
-    windows.sort(key=lambda w: w["score"], reverse=True)
-    return sorted(windows[:limit], key=lambda w: w["t0"])
+        # Two distinct flavours, tagged separately: violent = one singular
+        # excessive change; sustained = a close person lingering in the
+        # window (busy-lot brief passers-by are routine moments).
+        w["violent"] = bool(w["peak_pct"] >= 85)
+        w["sustained"] = bool(
+            w["max_person_area"] >= 0.25 and w["person_bins"] >= 5)
+        w["erratic"] = bool(w["violent"] or w["sustained"])
+    ranked = sorted(windows, key=lambda w: w["score"], reverse=True)
+    selected = ranked[:limit] + [w for w in ranked[limit:] if w["erratic"]]
+    return sorted(selected, key=lambda w: w["t0"])
 
 
 class Library:
@@ -985,7 +1003,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 
     @app.get("/", response_class=HTMLResponse)
     def index(tier: str = Query(default=""), q: str = Query(default=""),
-              erratic: str = Query(default="")):
+              erratic: str = Query(default=""), violent: str = Query(default=""),
+              sustained: str = Query(default="")):
         events = lib.load_all()
         counts: dict[str, int] = {}
         for e in events:
@@ -998,6 +1017,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             filtered = [e for e in filtered if needle in e["name"].lower()]
         if erratic == "1":
             filtered = [e for e in filtered if _is_erratic(e)]
+        if violent == "1":
+            filtered = [e for e in filtered if _is_violent(e)]
+        if sustained == "1":
+            filtered = [e for e in filtered if _is_sustained(e)]
 
         opts = "".join(
             f'<option value="{html.escape(t)}"{" selected" if tier == t else ""}>'
@@ -1023,8 +1046,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                        f'title="{html.escape("; ".join(_greasons))}">Guidance exemplar</span>')
             if _is_reanalysed(e) and not _migration_complete(events):
                 fb += '<span class="badge reanalysed">Re-analysed</span>'
-            if _is_erratic(e):
-                fb += '<span class="badge erratic">Erratic</span>'
+            if _is_violent(e):
+                fb += '<span class="badge violent">Violent spike</span>'
+            if _is_sustained(e):
+                fb += '<span class="badge sustained">Sustained presence</span>'
             if "definite_ding" in (e.get("tags") or []):
                 fb += '<span class="badge defding">Door ding!</span>'
             if "possible_ding" in (e.get("tags") or []):
@@ -1084,6 +1109,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <a class="stat" href="/?tier=unanalysed">Not analysed <b>{counts.get('unanalysed', 0)}</b></a>
     {reanalysed_stat_html}
     <a class="stat" href="/?erratic=1">Erratic only <b>{sum(1 for e in events if _is_erratic(e))}</b></a>
+    <a class="stat" href="/?violent=1">Violent only <b>{sum(1 for e in events if _is_violent(e))}</b></a>
+    <a class="stat" href="/?sustained=1">Sustained only <b>{sum(1 for e in events if _is_sustained(e))}</b></a>
   </div>
   <p class="sub">Ranking suggestion only — original footage is never deleted by this tool.
   Work the REVIEW tier first; label events interesting / boring / unsure as you go.</p>
@@ -1207,6 +1234,12 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 if any(w.get("erratic") and w["t0"] < seg["offset"] + seg["duration"]
                        and w["t1"] >= seg["offset"] for w in _windows):
                     classes.append("erraticseg")
+                if any(w.get("violent") and w["t0"] < seg["offset"] + seg["duration"]
+                       and w["t1"] >= seg["offset"] for w in _windows):
+                    classes.append("violentseg")
+                if any(w.get("sustained") and w["t0"] < seg["offset"] + seg["duration"]
+                       and w["t1"] >= seg["offset"] for w in _windows):
+                    classes.append("sustainedseg")
                 return classes
 
             def _seg_title(seg: dict) -> str:
@@ -1216,6 +1249,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                     tags.append("motion moment inside")
                 if "staticseg" in classes:
                     tags.append("static — little change")
+                if "violentseg" in classes:
+                    tags.append("violent spike inside")
+                if "sustainedseg" in classes:
+                    tags.append("sustained presence inside")
                 detail = f" — {', '.join(tags)}" if tags else ""
                 return f"{seg['filename']} — jump to {seg['label']}{detail}"
 
@@ -1236,9 +1273,9 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             moments_html = ""
             if _windows:
                 _mbtns = "".join(
-                    f'<button type="button"{(" class=\"erraticbtn\"") if w.get("erratic") else ""} data-seg data-cam="{html.escape(cam)}" '
+                    f'<button type="button" class="{" ".join(c for c, ok in (("erraticbtn", w.get("erratic")), ("violentbtn", w.get("violent")), ("sustainedbtn", w.get("sustained"))) if ok)}" data-seg data-cam="{html.escape(cam)}" '
                     f'data-offset="{w["t0"]}" title="peak frame change {w["peak_pct"]:.0f}%'
-                    f'{" — ERRATIC" if w.get("erratic") else ""}">'
+                    f'{" — VIOLENT" if w.get("violent") else ""}{" — SUSTAINED" if w.get("sustained") else ""}">'
                     f'{_fmt12(base + timedelta(seconds=w["t0"])) if base else f"{w["t0"] // 60}:{w["t0"] % 60:02d}"}</button>'
                     for w in _windows
                 )
@@ -1377,7 +1414,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <p class="eyebrow">Sentry event</p>
   <div class="titlerow">{_badge(event["tier"])}
     {'<span class="badge reanalysed">Re-analysed</span>' if _is_reanalysed(event) and not _migration_done else ''}
-    {'<span class="badge erratic">Erratic</span>' if _is_erratic(event) else ''}
+    {'<span class="badge violent">Violent spike</span>' if _is_violent(event) else ''}
+    {'<span class="badge sustained">Sustained presence</span>' if _is_sustained(event) else ''}
     <h1>#{event['id']} {html.escape(event['name'])}</h1>
   </div>
   {_evt_time_html}
@@ -1427,7 +1465,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       contact; tag door-no-risk when the geometry rules contact out, and definite ding only
       when contact is actually visible. Rewatching can't
       resolve a possible ding — tag it, note the angle/time, and move on; no need to
-      go check the car each time.</p>
+      go check the car each time. Owner signs in footage: car drives away after entry,
+      powered frunk, handles presenting / mirrors unfolding on approach.</p>
       <form class="feedbackform" method="post" action="/events/{event_id}/feedback">
         <label>Camera <select name="camera">
           <option value="" selected>Whole event</option>

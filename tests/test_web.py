@@ -81,6 +81,7 @@ class TestWebUi(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("Sustained motion in front camera", r.text)
         self.assertIn("as if the person were", r.text)
+        self.assertIn("drives away after entry", r.text)
         self.assertIn("10:00 AM", r.text)  # 12-hour event clock
         self.assertIn("Jump to time", r.text)
         self.assertNotIn("Contact sheets", r.text)
@@ -234,7 +235,12 @@ class TestWebUi(unittest.TestCase):
     def test_similar_spot_helpers(self):
         from PIL import Image
 
-        from tesla_sentry_ai.webapp import _eligible_similar, _is_erratic
+        from tesla_sentry_ai.webapp import (
+            _eligible_similar,
+            _is_erratic,
+            _is_sustained,
+            _is_violent,
+        )
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -275,6 +281,13 @@ class TestWebUi(unittest.TestCase):
                 "detector": {"max_area_fraction": 0.9,
                              "longest_streak_samples": 2}})
             self.assertFalse(_is_erratic(busy))
+            self.assertTrue(_is_sustained(erratic))
+            self.assertFalse(_is_violent(erratic))
+            self.assertFalse(_is_sustained(busy))
+            violent_ev = ev_full(6, s2, metrics={
+                "cameras": {"front": {"peak_diff": 30, "max_pct_changed": 90}},
+                "detector": {}})
+            self.assertTrue(_is_violent(violent_ev))
 
     def test_erratic_filter_and_badge(self):
         sheet = self.library / "analysis" / f"event-{self.event_id}" / "contact_front.jpg"
@@ -297,10 +310,12 @@ class TestWebUi(unittest.TestCase):
             })
         r = self.client.get("/?erratic=1")
         self.assertIn("2026-01-01_10-00-00", r.text)
-        self.assertIn(">Erratic<", r.text)
+        self.assertIn(">Sustained presence<", r.text)
+        self.assertIn("2026-01-01_10-00-00", self.client.get("/?sustained=1").text)
+        self.assertNotIn("2026-01-01_10-00-00", self.client.get("/?violent=1").text)
         d = self.client.get(f"/events/{self.event_id}")
         self.assertIn('id="erraticToggle"', d.text)
-        self.assertIn(">Erratic<", d.text)
+        self.assertIn(">Sustained presence<", d.text)
 
     def test_static_and_peak_helpers(self):
         from tesla_sentry_ai.webapp import (
@@ -315,6 +330,8 @@ class TestWebUi(unittest.TestCase):
             _is_reanalysed,
             _migration_complete,
             _is_static_event,
+            _is_sustained,
+            _is_violent,
             _peak_windows,
             _thumb_cam,
         )
@@ -435,6 +452,10 @@ class TestWebUi(unittest.TestCase):
         self.assertTrue(flags[10])   # violent frame change
         self.assertTrue(flags[20])   # close person lingering 5 bins
         self.assertFalse(flags[40])  # ordinary motion moment
+        vflags = {w["t0"]: (w["violent"], w["sustained"]) for w in ew}
+        self.assertEqual(vflags[10], (True, False))
+        self.assertEqual(vflags[20], (False, True))
+        self.assertEqual(vflags[40], (False, False))
 
         person_reasons = _camera_person_reasons({"detections": {
             "back": [[0, 0.0, 0.0], [1, 0.20, 0.20], [2, 0.10, 0.10], [3, 0.0, 0.0]],

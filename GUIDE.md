@@ -223,6 +223,14 @@ Judge the **whole event** (Camera = Whole event, the default):
   in the footage) — labelling it none/boring just because it's you would teach
   the filter that tampering-like contact is safe. Keep/remove then stays your
   separate explicit choice via the remove button, which preserves the label.
+  Owner-evidence signals in footage, strongest first: the car **drives away**
+  shortly after the person gets in; **powered frunk** opens; **handles
+  present / mirrors unfold / lights on approach** before any touch
+  (unlock-on-approach); then context — home-spot visual fingerprint, routine
+  time, task objects (washing kit, groceries, dog exiting the rear door),
+  confident first-try handle use vs. testing multiple handles or loitering.
+  No single metadata field proves phone-key presence; combined vehicle-state
+  transitions plus context are as close as pixels get.
 - Suspected tampering: **interesting/very + high concern**.
 
 Add a short note (“cat in right repeater”, “owner cleaning”, “biker — low threat”). Notes and labels are the calibration dataset.
