@@ -1,0 +1,266 @@
+# Tesla Sentry AI — User Guide
+
+A local tool that turns the pile of Sentry/Dashcam clips on your Tesla USB stick
+into a short, ranked review queue — so you only watch what matters.
+
+> **What this is:** a triage assistant. It ranks each Sentry event by how much
+> activity happened near your car, shows you the best angle and the moments
+> that matter, and records your judgements (interest × vandalism concern) so
+> the ranking improves for *your* parking spots.
+>
+> **What this is not:** a vandalism detector, and it never deletes your
+> original footage. Scores are ranking suggestions for your review, not
+> accusations about people in the clips. “Interesting” means *worth a look* —
+> it does **not** mean threatening.
+
+Everything runs locally. Footage, labels and the database never leave your
+machine; the web UI binds to `127.0.0.1` only.
+
+---
+
+## 1. Prerequisites
+
+- A Tesla with Dashcam/Sentry recording to a USB drive (`TeslaCam` folder)
+- Python 3.11+ (3.13 used for development)
+- Optional: NVIDIA GPU for faster YOLO detection (works without one, slower)
+- Optional: a Tesla account linked to the vehicle — only needed to decrypt
+  clips on firmware 2026.20+ (see §4)
+
+```powershell
+# Windows (PowerShell) — macOS/Linux: same module commands, adjust venv paths
+git clone https://github.com/Timbukto/Tesla_Sentry_AI.git
+cd Tesla_Sentry_AI
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -e ".[decrypt,web]"
+# Detector on GPU (optional): add the ml extra, then verify CUDA below
+.\.venv\Scripts\python -m pip install -e ".[ml]"
+```
+
+> **GPU note (NVIDIA/Windows):** the default PyPI torch wheel may be CPU-only.
+> Check `python -c "import torch; print(torch.cuda.is_available())"` in the
+> venv. If `False`, install the CUDA build from the PyTorch wheel index for
+> your platform (e.g. `--index-url https://download.pytorch.org/whl/cu128`)
+> instead, then re-check.
+
+Sanity-check the machine and recommended profile:
+
+```powershell
+.\.venv\Scripts\python -m tesla_sentry_ai doctor --config configs\desktop-4060.yaml
+```
+
+## 2. Get the footage off the car
+
+1. In the car, pause Dashcam (long-press the Dashcam icon), then eject the
+   drive from the touchscreen UI before removing it.
+2. Plug it into your computer. Find its drive letter — it contains `TeslaCam`.
+
+**Download cadence matters.** When the stick fills, the car deletes the
+oldest Sentry events first. Roughly: keep a weekly rhythm on a 128 GB-class
+stick (see §8 for how to estimate your own window). Events already copied
+into the library are never affected by stick housekeeping.
+
+**Wireless mouse/keyboard stuttering while the stick is busy?** USB 3.x
+traffic radiates 2.4 GHz noise that jams wireless receivers sharing the same
+USB controller. Move the receiver onto its extension cable on the desk, away
+from the PC and stick — or move the stick to a far-away port. It’s
+interference, not your CPU.
+
+## 3. Check whether your clips are encrypted
+
+Look at the stick layout:
+
+- Plain `SentryClips\…\front.mp4` files that play anywhere → **old firmware or encryption off**. Skip §4.
+- An `EncryptedClips\` folder whose `.mp4` files **won’t play** → **firmware 2026.20+ encryption** (supported cars, most regions). Continue to §4.
+- Note: encrypted `event.json`/`thumb.png` sidecars use a separate in-car key and can’t be read off-car. This tool doesn’t need them.
+
+## 4. Decrypt 2026.20+ clips (locally, in batch)
+
+Each encrypted clip has its own key held by Tesla, released only to the Tesla
+account linked to the vehicle when the clip was recorded. There is no key or
+password on the stick to find — you authenticate, Tesla unwraps each per-clip
+key from the file header, and decryption happens on your machine. Only small
+header metadata (file id, VIN, timestamps) is sent to Tesla’s key endpoint;
+video bytes never leave your computer.
+
+### 4.1 Get a short-lived token (Chrome/Edge)
+
+1. Open <https://dashcam.tesla.com> and sign in with the account above.
+2. Press **F12 → Network** tab.
+3. Drag one encrypted clip from `EncryptedClips\…` onto the page.
+4. Click the request to `/api/1/decrypt/batch` → **Headers → Request Headers**
+   → copy the value after `Authorization: Bearer`.
+   *(Fallback: Application → Cookies → `token` cookie.)*
+5. Save it in a **gitignored** `.env` in the project folder (copy `.env.example`):
+
+   ```text
+   TESLA_DASHCAM_TOKEN=<paste value here>
+   ```
+
+   Never commit this file, never paste the token into chat/issues/PRs, and
+   never pass it as a CLI flag. Tokens expire after several hours; if a run
+   reports 401, fetch a fresh one and re-run — completed files are skipped.
+
+### 4.2 Decrypt — Sentry events only
+
+Driving footage (`RecentClips`, the rolling buffer) is out of scope and is
+never decrypted or imported. Scope the decrypt to Sentry events:
+
+```powershell
+# Validate first on ONE event folder (dry-run fetches keys, writes nothing):
+.\.venv\Scripts\python -m tesla_sentry_ai decrypt `
+  --source "<USB>:\TeslaCam\EncryptedClips\SentryClips\<one-event-folder>" `
+  --output C:\TeslaSentryDecrypted --dry-run
+
+# Then the whole Sentry tree. Re-runs are incremental (existing files skipped):
+.\.venv\Scripts\python -m tesla_sentry_ai decrypt `
+  --source "<USB>:\TeslaCam\EncryptedClips\SentryClips" `
+  --output C:\TeslaSentryDecrypted
+```
+
+The staging tree mirrors the source layout and the stick is only ever read.
+
+## 5. Ingest, analyse, report
+
+```powershell
+.\.venv\Scripts\python -m tesla_sentry_ai pipeline `
+  --source C:\TeslaSentryDecrypted --library C:\SentryLibrary `
+  --config configs\desktop-4060.yaml --workers 4
+```
+
+- `pipeline` = ingest (copy new events only) → analyse → ranked report.
+  Re-running weekly is safe: already-imported events are skipped by
+  fingerprint, already-analysed events are skipped unless `--force`.
+- `--workers N` analyses events in parallel worker processes (each with its
+  own detector instance; CPU threads are split automatically). The desktop
+  profile defaults to 4. Progress prints as `[analyze] n/total …`.
+- With the detector enabled but the ML extra missing, analysis falls back to
+  motion-only and says so in its stats — still useful, less sharp.
+- Or decrypt+ingest+analyse in one go: add `--decrypt` to `pipeline`
+  (staging defaults to `<library>\decrypted_source`).
+
+Open `C:\SentryLibrary\reports\report.html` for the static ranked report, or
+start the interactive UI (§6).
+
+## 6. Review and label (the part that saves you hours)
+
+```powershell
+.\.venv\Scripts\python -m tesla_sentry_ai serve --library C:\SentryLibrary --port 18765
+# -> http://127.0.0.1:18765/
+```
+
+### 6.1 Skim the queue first
+
+Cards show the **single most interesting keyframe** for the event (not a shrunken
+grid), score, tier, the top reasons — which name the camera angle — and badges
+for your saved labels. Hover a thumbnail for a fullscreen preview. Most cards
+can be dispositioned in seconds from the thumbnail + reasons alone.
+
+### 6.2 Watch one angle, maximized
+
+An event is a Tesla bundle: ~9–11 one-minute segments × up to 6 angles
+(front, back, left/right repeater, left/right pillar) recorded around one
+trigger. The detail page opens on the **best angle** (most moment windows),
+full width, as **one continuous merged video** — the seek bar is the whole
+event timeline, exactly like Tesla’s viewer.
+
+- **Camera tabs** (top, with thumbnails) switch angle, keeping your timeline place.
+- **Speed buttons (1×/2×/4×) + Replay** sit above the player — no hunting through the browser’s own menu.
+- **Segment time buttons** (12-hour wall-clock, e.g. `12:31 PM`) jump minute by minute. Amber = a motion moment inside; dimmed = static segment.
+- **Moments buttons** jump straight to action windows (big frame change or a close person — bland small detections don’t qualify).
+- **All angles** shows every view at once when something spans angles (e.g. circling the car). You rarely need it.
+- Quiet angles (no moments) are dimmed in the tabs — deprioritised, never removed. Click one any time; nothing is hidden from you.
+
+Reasons name the angle now, e.g. *“Person in Back camera in 42 sampled
+frame(s) (largest box ~31% of frame)”* — go straight to that angle.
+
+> Arrival footage is normal: the bundle’s pre-trigger minutes can include
+> you driving in and parking before Sentry was armed. Skip those segments
+> with the time buttons; automatic driving-segment flags are a planned
+> refinement, validated against labels before being trusted.
+
+### 6.3 Label in two axes — interest × concern
+
+Judge the **whole event** (Camera = Whole event, the default):
+
+|  | Meaning | Examples |
+|---|---|---|
+| **Interest** | Novelty for that parking spot | Boring = expected here (routine foot traffic, your own departure). Somewhat/Interesting/Very = something new (animal, attentive cyclist, unusual action) |
+| **Concern** | Vandalism/damage risk, judged separately | None / Low / Medium / High |
+
+- Ordinary foot traffic at your usual spot is **boring even with people in frame**.
+- The cats rolling by and the biker paying attention to the car: **somewhat interesting, concern none/low** — worth noticing, not a threat.
+- Your own cleaning/departure: **boring + none** (note “owner”) — identical actions by a stranger would be high concern; the system does not do face recognition, context is your judgement.
+- Suspected tampering: **interesting/very + high concern**.
+
+Add a short note (“cat in right repeater”, “owner cleaning”, “biker — low threat”). Notes and labels are the calibration dataset.
+
+**Per-camera labels are exception reports, not a grading exercise.** Leave Camera = Whole event normally. Pick a specific angle only to say *“the tool flagged activity here and I saw nothing”* (false alarm) or *“the subject is only in this angle.”* You never need to label every angle. Event verdicts aggregate to the highest interest/concern across labels, so a boring false-alarm note on one angle can never bury an interesting find on another.
+
+You do **not** need to label everything. ~20 diverse events (including the lowest-scored ones — that’s where surprises hide) is enough for a first calibration. Labels persist forever and survive re-scores; you will not rewatch labelled events unless you choose to.
+
+## 7. Retention: save almost nothing, safely
+
+Intended long-term rule: **keep footage only if it is very interesting, a genuine concern, or a guidance exemplar** (a label/score disagreement or novel subject that teaches the filters — protected from *bulk* removal until its pattern has ≥3 labelled examples, then it retires like the rest).
+
+- **“Remove footage (keep my label)”** on an event: records nothing new — your saved Interest/Concern labels stay as-is — and moves the library copy to `trash/` for 30 days. Restorable from the event’s tombstone page or `restore-event`. The stick original is never touched.
+- **Queue bulk button** removes every *labelled* routine event (concern none/low, below very-interesting, non-exemplar) in one go. Unlabelled events are never bulk-removed — skim first, delete second.
+- After trash purge the raw pixels are gone, but labels, scores, per-camera aggregates and stored motion/detection series remain in the DB — that retained data is what future filter tuning runs on. Deletion therefore does not “un-train” anything; it only spends a pixel example whose lesson is already captured.
+- CLI equivalents: `remove-event`, `restore-event`, `purge-trash --days 30`.
+
+## 8. Storage planning (measured example)
+
+From one owner’s 115 GB stick over ~2 weeks (your rates will differ):
+
+| Quantity | Example |
+|---|---|
+| Sentry event size | median 0.33 GB, mean 0.84 GB, max ~2.6 GB |
+| Sentry generation | ~5 GB/day average; 8–17 GB on busy days |
+| Rolling `RecentClips` on stick | ~42 GB (auto-overwritten; never imported here) |
+| Library (active copy + DB + sheets) | ~0.85 GB/event |
+| Decrypted staging (optional, deletable after ingest) | another ~0.85 GB/event |
+| Merged-video cache | ≤ event size, only for cameras actually played; deletable anytime |
+
+**Download cadence:** the car deletes oldest Sentry events first when full.
+Time until an *un-downloaded* event can be deleted ≈ (free space + backed-up
+Sentry size still on stick) ÷ generation rate — about **9–15 days** in the
+example. **Weekly downloads on a 128 GB-class stick are the safe rhythm.**
+Plan computer storage at ~1.7 GB/event while keeping both staging and
+library copies (~170 GB per 100 events), or ~0.85 GB/event steady-state after
+clearing staging. At high event rates, decide a retention habit (§7) rather
+than letting the library grow unbounded.
+
+## 9. Troubleshooting
+
+- **Clips won’t play** — they’re encrypted containers (2026.20+). Decrypt per §4; don’t try other players on `EncryptedClips` files.
+- **401 from Tesla during decrypt** — token expired. Get a fresh one (§4.1) and re-run; existing outputs are skipped.
+- **“No module named …” / detector unavailable** — install the matching extra (`.[decrypt]`, `.[web]`, `.[ml]`) into the venv you’re running from; analysis falls back to motion-only until then.
+- **Can’t find the person/cyclist again** — trust the new timeline: note the *elapsed time* on the merged player (e.g. “back camera, ~7:30 in”), use Moments buttons, and check the angle named in the reasons. Segment players from older builds reset every minute; merged per-camera video does not.
+- **Mouse/keyboard stutter while decrypting** — USB 3.x interference with 2.4 GHz receivers sharing the controller. Move the receiver (extension cable) away from the stick/PC, or the stick to a far port.
+- **Queue tiers look useless (everything REVIEW)** — expected before calibration. Tiers are unvalidated until you’ve labelled a diverse batch (§6.3); that’s the point of Phase-0 labelling.
+- **Want the treadmill back** — there isn’t one. Full timelines are always one click (All angles / segment buttons) away; trimming only changes what’s *presented* first, never deletes source files.
+
+## 10. Privacy & safety checklist
+
+- The UI binds to `127.0.0.1` by default — keep it that way; Sentry footage is sensitive.
+- Never commit `.env`, tokens, clips, libraries, DBs or model weights (the repo’s `.gitignore` already excludes them; check `git status` before pushing).
+- The thumbstick is treated as read-only source everywhere: decrypt reads it, ingest copies from staging/library paths you specify — nothing writes back to the stick.
+- “Boring” removal only ever moves *library copies* to trash; stick originals and DB lineage are untouched.
+
+## 11. Contributing (brief)
+
+Changes land by pull request: branch → commit → PR → required `test` check →
+squash merge → branch deleted. `main` is protected (PR + CI required, no
+force-push). Run the suite locally first:
+
+```powershell
+.\.venv\Scripts\python -m unittest discover -s tests
+```
+
+## Glossary
+
+- **Event** — one Sentry trigger bundle: ~9–11 one-minute segments × up to 6 angles, named by trigger time.
+- **Segment** — one 1-minute file for one camera.
+- **Moment** — a time window with big frame change or a close person, offered as a jump target.
+- **Interest / Concern** — your two labelling axes (§6.3). Interest ≠ threat.
+- **Guidance exemplar** — a labelled event whose pattern (label/score disagreement or novel subject) still teaches the filters; bulk-protected until redundant (≥3 labelled examples of its pattern).
+- **Trash** — 30-day restorable holding area for removed library footage.

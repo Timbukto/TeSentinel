@@ -6,10 +6,35 @@ walking past, this tool ranks events by how interesting they look and shows you
 a short review queue first — with reasons. **It never deletes or modifies your
 original footage.**
 
-> Status: MVP slice built and verified on synthetic clips, plus a smoke test
-> on a public 2019 sample set (see below). No parked Sentry footage from the
-> project owner's car has been processed yet. Validate recall on your own
-> footage (Phase 0, see Roadmap) before trusting the "likely boring" tier.
+## Why you'll actually review your Sentry footage now
+
+Every Sentry trigger saves ~11 minutes from up to 6 cameras — and firmware
+2026.20+ encrypts it all. Nobody watches that. This tool does the boring
+parts:
+
+- **Decrypts 2026.20+ encrypted clips in batch, locally** — your video never
+  leaves your machine; only tiny header metadata touches Tesla's key endpoint.
+- **Analyses in parallel (CPU decode + optional GPU YOLO)** with per-camera
+  motion and person/vehicle proximity features, then ranks events with
+  plain-language reasons that name the exact angle to watch.
+- **Review in minutes, not hours:** best-frame queue thumbnails, one
+  maximized angle, a tagged minute-by-minute timeline, and **Moments**
+  jump buttons that take you straight to the action — including moments
+  visible in only a single camera.
+- **Label in two axes** — interest (novelty for that parking spot) × concern
+  (vandalism risk) — then keep only super-interesting or genuine-concern
+  footage. Everything else can be bulk-removed to a 30-day trash while its
+  labels/metrics stay in the DB to keep improving the filters.
+- **Local and private:** thumbstick is read-only, the web UI binds to
+  localhost only, and tokens/clips/DBs are gitignored by design.
+
+**New to the tool? Follow the [User Guide](GUIDE.md)** — decrypt, analyse,
+review, label and retention, step by step.
+
+> Status (Dec 2026): processed the project owner's real 96-event library
+> end-to-end (decrypt → parallel GPU analysis → review labelling in
+> progress). Tiers are being calibrated from owner labels (Phase 0, see
+> Roadmap) before trusting the "likely boring" tier on new footage.
 
 **Sample-clip smoke test (night 1):** Downloaded `SentryCam-SampleClips`
 (GitHub, ~32MB, no licence stated — kept local under gitignored
