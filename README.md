@@ -31,6 +31,31 @@ parts:
 Tesla's viewer jumps to the trigger moment — usually the least interesting
 part. This scans every angle and minute to find the moments around it.
 
+### Why this can't be a Tesla app feature
+
+Tesla will keep improving its viewer — trigger alerts and live view are
+genuinely useful. But smarter, personalized video analysis runs into
+structural limits at fleet scale that a local tool doesn't have:
+
+- **Compute:** sustained multi-camera inference over 11-minute bundles
+  belongs on a desktop GPU in your garage, not an infotainment chip also
+  running navigation and media — and not multiplied by millions of cars
+  generating dozens of triggers a day.
+- **Scale economics:** every cloud inference, storage and bandwidth cost
+  recurs per vehicle, per event, forever. Locally it costs a few GPU-minutes
+  per weekly download, on hardware you already own.
+- **Personalization:** Tesla ships one-size-fits-all defaults. It can't learn
+  that routine foot traffic at *your* lot is boring, cats on *your* bumper
+  are interesting, or departures from your driveway are routine. Your
+  labels teach exactly that, locally.
+- **Iteration speed:** a new filter here is a branch, a PR and an evening's
+  testing. In a firmware train it's quarters of validation and rollout for
+  a feature most owners would never notice.
+
+The result compounds weekly: downloads → labels → calibration → faster
+reviews → keep only the exceptions. Tesla's app stays the immediacy layer;
+this is the weekly triage job it was never built for.
+
 **New to the tool? Follow the [User Guide](GUIDE.md)** — decrypt, analyse,
 review, label and retention, step by step.
 
