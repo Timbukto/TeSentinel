@@ -79,9 +79,10 @@ class TestWebUi(unittest.TestCase):
         self.assertIn("data-focus-cam", r.text)
         self.assertNotIn('id="playAll"', r.text)
         self.assertIn("/merged/front", r.text)
-        self.assertIn('id="replay"', r.text)
-        self.assertIn('data-rate="4"', r.text)
-        self.assertIn(">4×<", r.text)
+        # Speed is left to the native player controls (browser-owned);
+        # no custom speed/replay bar.
+        self.assertNotIn('id="replay"', r.text)
+        self.assertNotIn('data-rate=', r.text)
         self.assertNotIn('id="rate"', r.text)
         self.assertIn('name="verdict"', r.text)
         self.assertIn("/contact/front", r.text)
