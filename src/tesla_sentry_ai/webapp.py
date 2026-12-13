@@ -111,6 +111,7 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .concern-none{background:#374151;color:#d1d5db}.concern-low{background:#334155;color:#bfdbfe}
 .concern-medium{background:#854d0e;color:#fff}.concern-high{background:#b91c1c;color:#fff}
 .guidance{background:#2a2113;color:#f5c66b;border:1px solid #7a5a1e}
+.reanalysed{background:#134e4a;color:#99f6e4}
 .dangerbtn{border-color:#7a2b2b;background:#2a1517}
 .dangerbtn:hover{background:#3a1a1d}
 .bar{height:6px;background:var(--line);border-radius:3px;margin:12px 0 10px;overflow:hidden}
@@ -326,6 +327,13 @@ def _page(title: str, body: str, wide: bool = False) -> HTMLResponse:
 def _badge(tier: str) -> str:
     label = TIER_LABELS.get(tier, tier.upper())
     return f'<span class="badge {html.escape(tier)}">{html.escape(label)}</span>'
+
+
+def _is_reanalysed(e: dict[str, Any]) -> bool:
+    """True once an event has been analysed by the series-recording code
+    (corrected pillar cameras + persisted sample/detection series)."""
+    series = ((e.get("metrics") or {}).get("series") or {})
+    return any(series.values())
 
 
 def _is_static_event(metrics: Any) -> bool:
@@ -684,6 +692,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             if _greasons:
                 fb += (f'<span class="badge guidance" '
                        f'title="{html.escape("; ".join(_greasons))}">Guidance exemplar</span>')
+            if _is_reanalysed(e):
+                fb += '<span class="badge reanalysed">Re-analysed</span>'
             sheets = e.get("contact_sheets") or {}
             thumb_cam = next(
                 (c for c in ("front", "left_repeater", "right_repeater", "back") if c in sheets),
@@ -733,6 +743,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <a class="stat" href="/?tier=brief_look">Brief look <b>{counts.get('brief_look', 0)}</b></a>
     <a class="stat" href="/?tier=likely_boring">Likely boring <b>{counts.get('likely_boring', 0)}</b></a>
     <a class="stat" href="/?tier=unanalysed">Not analysed <b>{counts.get('unanalysed', 0)}</b></a>
+    <span class="stat"><b>{sum(1 for e in events if _is_reanalysed(e))}</b> re-analysed</span>
   </div>
   <p class="sub">Ranking suggestion only — original footage is never deleted by this tool.
   Work the REVIEW tier first; label events interesting / boring / unsure as you go.</p>
@@ -940,6 +951,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 <header class="head">
   <p class="eyebrow">Sentry event</p>
   <div class="titlerow">{_badge(event["tier"])}
+    {'<span class="badge reanalysed">Re-analysed</span>' if _is_reanalysed(event) else ''}
     <h1>#{event['id']} {html.escape(event['name'])}</h1>
   </div>
   <div class="cardhead">

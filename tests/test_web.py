@@ -178,9 +178,14 @@ class TestWebUi(unittest.TestCase):
             _display_reasons,
             _guidance_reasons,
             _is_guidance_exemplar,
+            _is_reanalysed,
             _is_static_event,
             _peak_windows,
         )
+
+        self.assertTrue(_is_reanalysed({"metrics": {"series": {"front": [[0, 1, 2]]}}}))
+        self.assertFalse(_is_reanalysed({"metrics": {"series": {}}}))
+        self.assertFalse(_is_reanalysed({"metrics": {}}))
 
         def ev(verdict, tier, counts=None, concern="none"):
             return {"latest_feedback": verdict, "latest_concern": concern, "tier": tier,
