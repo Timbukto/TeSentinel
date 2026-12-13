@@ -54,6 +54,12 @@ VERDICT_LABELS = {
     "unsure": "Unsure",
 }
 CONCERNS = {"none", "low", "medium", "high", "unknown"}
+# Event-level aggregation across whole-event and per-camera labels:
+# interest = max ranked verdict (unsure never outranks a real judgement),
+# concern = max ranked known concern. Latest-wins hid e.g. a cat seen in
+# one angle after the reviewer later marked another angle boring.
+_VERDICT_RANK = {"boring": 0, "somewhat_interesting": 2, "interesting": 3, "very_interesting": 4}
+_CONCERN_RANK = {"none": 0, "low": 1, "medium": 2, "high": 3}
 
 # Design system (design-taste-frontend, software/dev-tool kind): sharp
 # radius, one graphite system with a single amber accent, equal content
@@ -651,10 +657,20 @@ class Library:
         files.sort(key=lambda f: (CAMERA_ORDER.get(f["camera"], 9), f["filename"]))
         feedback = [
             dict(fb) for fb in conn.execute(
-                "SELECT verdict, concern, note, created_at FROM feedback WHERE event_id = ?"
+                "SELECT verdict, concern, camera, note, created_at FROM feedback WHERE event_id = ?"
                 " ORDER BY id DESC", (int(row["id"]),),
             ).fetchall()
         ]
+        _ranked = [fb for fb in feedback if fb["verdict"] in _VERDICT_RANK]
+        _agg_verdict = (
+            max(_ranked, key=lambda fb: _VERDICT_RANK[fb["verdict"]])["verdict"]
+            if _ranked else (feedback[0]["verdict"] if feedback else None)
+        )
+        _known_concerns = [fb for fb in feedback if fb.get("concern") in _CONCERN_RANK]
+        _agg_concern = (
+            max(_known_concerns, key=lambda fb: _CONCERN_RANK[fb["concern"]])["concern"]
+            if _known_concerns else None
+        )
         metrics = _loads(row["metrics_json"], {})
         return {
             "id": int(row["id"]),
@@ -669,8 +685,8 @@ class Library:
             "library_dir": row["library_dir"],
             "files": files,
             "feedback": feedback,
-            "latest_feedback": feedback[0]["verdict"] if feedback else None,
-            "latest_concern": feedback[0].get("concern") if feedback else None,
+            "latest_feedback": _agg_verdict,
+            "latest_concern": _agg_concern,
             "removed_at": row["removed_at"] if "removed_at" in row.keys() else None,
             "contact_sheets": metrics.get("contact_sheets") or {},
         }
@@ -702,14 +718,15 @@ class Library:
             return dict(row) if row else None
 
     def add_feedback(self, event_id: int, verdict: str, note: str,
-                     concern: str | None = None) -> bool:
+                     concern: str | None = None, camera: str | None = None) -> bool:
         with db.connect(self.db_path) as conn:
             db.init_db(conn)
             exists = conn.execute("SELECT 1 FROM events WHERE id = ?", (event_id,)).fetchone()
             if not exists:
                 return False
             db.add_feedback(conn, event_id, verdict, note or None,
-                            concern=concern if concern != "unknown" else None)
+                            concern=concern if concern != "unknown" else None,
+                            camera=camera or None)
             return True
 
 
@@ -1030,7 +1047,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         )
         reasons = "".join(f"<li>{html.escape(r)}</li>" for r in _display_reasons(event))
         feedback_items = "".join(
-            f'<li><span class="badge fb-{html.escape(fb["verdict"])}">'
+            f'<li>'
+            + (f'<span class="sub">{html.escape(CAMERA_LABELS.get(fb["camera"], fb["camera"]))}:</span> '
+               if fb.get("camera") else "")
+            + f'<span class="badge fb-{html.escape(fb["verdict"])}">'
             f'{html.escape(VERDICT_LABELS.get(fb["verdict"], fb["verdict"]))}</span>'
             + (f' <span class="badge concern-{html.escape(fb["concern"])}">Concern: {html.escape(fb["concern"])}</span>'
                if fb.get("concern") else "")
@@ -1119,6 +1139,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       (animal, cyclist attending the car, unusual action) — interesting does not mean threatening.
       Use Concern for vandalism/damage risk only.</p>
       <form class="feedbackform" method="post" action="/events/{event_id}/feedback">
+        <label>Camera <select name="camera">
+          <option value="" selected>Whole event</option>
+          {''.join(f'<option value="{html.escape(c)}">{html.escape(CAMERA_LABELS.get(c, c))}</option>' for c in cams)}
+        </select></label>
         <label>Interest <select name="verdict" required>
           <option value="boring">Boring</option>
           <option value="somewhat_interesting">Somewhat interesting</option>
@@ -1152,12 +1176,14 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 
     @app.post("/events/{event_id}/feedback")
     def post_feedback(event_id: int, verdict: str = Form(...), note: str = Form(default=""),
-                      concern: str = Form(default="unknown")):
+                      concern: str = Form(default="unknown"), camera: str = Form(default="")):
         if verdict not in VERDICTS:
             raise HTTPException(status_code=400, detail=f"invalid verdict {verdict!r}")
         if concern not in CONCERNS:
             raise HTTPException(status_code=400, detail=f"invalid concern {concern!r}")
-        if not lib.add_feedback(event_id, verdict, note, concern=concern):
+        if camera and camera not in CAMERA_ORDER:
+            raise HTTPException(status_code=400, detail=f"invalid camera {camera!r}")
+        if not lib.add_feedback(event_id, verdict, note, concern=concern, camera=camera or None):
             raise HTTPException(status_code=404, detail="event not found")
         return RedirectResponse(url=f"/events/{event_id}", status_code=303)
 

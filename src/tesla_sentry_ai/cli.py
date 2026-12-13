@@ -189,7 +189,8 @@ def cmd_feedback(args) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         fid = db.add_feedback(conn, int(event["id"]), args.verdict, args.note,
-                              concern=getattr(args, "concern", None))
+                              concern=getattr(args, "concern", None),
+                              camera=getattr(args, "camera", None))
     print(f"feedback #{fid} recorded: event {event['id']} ({event['name']}) = {args.verdict}")
     return 0
 
@@ -315,6 +316,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="attention value (routine -> very interesting), separate from --concern")
     fb.add_argument("--concern", choices=["none", "low", "medium", "high", "unknown"], default=None,
                     help="vandalism/damage concern, judged separately from interest")
+    fb.add_argument("--camera", default=None,
+                    help="camera angle this label applies to (default: whole event)")
     fb.add_argument("--note", default=None)
     fb.add_argument("--library", required=True)
     fb.add_argument("--db", default=None)

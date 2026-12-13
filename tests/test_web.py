@@ -132,6 +132,26 @@ class TestWebUi(unittest.TestCase):
         self.assertIn("Concern: low", r.text)
         self.assertIn("biker paid attention", r.text)
 
+        # Per-camera labels coexist: boring in front, cat in back. The
+        # event-level verdict aggregates to the max interest, not latest.
+        self.client.post(f"/events/{self.event_id}/feedback", data={
+            "verdict": "boring", "camera": "front", "note": "nothing in front"})
+        r = self.client.post(f"/events/{self.event_id}/feedback", data={
+            "verdict": "somewhat_interesting", "concern": "none",
+            "camera": "back", "note": "cat rolls around in back"})
+        self.assertIn("nothing in front", r.text)
+        self.assertIn("cat rolls around in back", r.text)
+        self.assertIn("Front:", r.text)
+        self.assertIn("Back:", r.text)
+        api_event = self.client.get("/api/events").json()["events"][0]
+        self.assertEqual(api_event["latest_feedback"], "somewhat_interesting")
+        self.assertEqual(api_event["latest_concern"], "low")
+        with db.connect(db.default_db_path(self.library)) as conn:
+            db.init_db(conn)
+            cams = [row["camera"] for row in conn.execute(
+                "SELECT camera FROM feedback ORDER BY id")]
+            self.assertEqual(cams, [None, "front", "back"])
+
         r = self.client.post(f"/events/{self.event_id}/remove", follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertEqual(r.headers["location"], "/")
@@ -144,8 +164,8 @@ class TestWebUi(unittest.TestCase):
             db.init_db(conn)
             row = conn.execute(
                 "SELECT verdict, concern FROM feedback ORDER BY id DESC LIMIT 1").fetchone()
-            # Removal preserves the saved label; it does not rewrite it to boring.
-            self.assertEqual((row["verdict"], row["concern"]), ("somewhat_interesting", "low"))
+            # Removal preserves the saved labels; it does not rewrite them to boring.
+            self.assertEqual((row["verdict"], row["concern"]), ("somewhat_interesting", "none"))
 
         r = self.client.post(f"/events/{self.event_id}/restore", follow_redirects=False)
         self.assertEqual(r.status_code, 303)
@@ -266,6 +286,10 @@ class TestWebUi(unittest.TestCase):
             data={"verdict": "bogus"}, follow_redirects=False,
         )
         self.assertEqual(r.status_code, 400)
+        self.assertEqual(
+            self.client.post(f"/events/{self.event_id}/feedback",
+                             data={"verdict": "boring", "camera": "bogus"},
+                             follow_redirects=False).status_code, 400)
         self.assertEqual(self.client.get("/events/99999").status_code, 404)
         self.assertEqual(self.client.get("/files/99999").status_code, 404)
 

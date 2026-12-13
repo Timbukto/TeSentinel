@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS feedback (
     event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
     verdict TEXT NOT NULL,
     concern TEXT,
+    camera TEXT,
     note TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -95,6 +96,8 @@ def init_db(conn: sqlite3.Connection) -> None:
     fb_cols = [r[1] for r in conn.execute("PRAGMA table_info(feedback)")]
     if "concern" not in fb_cols:
         conn.execute("ALTER TABLE feedback ADD COLUMN concern TEXT")
+    if "camera" not in fb_cols:
+        conn.execute("ALTER TABLE feedback ADD COLUMN camera TEXT")
     conn.execute(
         "INSERT INTO meta(key, value) VALUES('schema_version','1') "
         "ON CONFLICT(key) DO NOTHING"
@@ -224,10 +227,11 @@ def update_file_probe(conn: sqlite3.Connection, file_id: int, probe: dict) -> No
 
 
 def add_feedback(conn: sqlite3.Connection, event_id: int, verdict: str,
-                 note: Optional[str] = None, concern: Optional[str] = None) -> int:
+                 note: Optional[str] = None, concern: Optional[str] = None,
+                 camera: Optional[str] = None) -> int:
     cur = conn.execute(
-        "INSERT INTO feedback(event_id, verdict, concern, note) VALUES (?, ?, ?, ?)",
-        (event_id, verdict, concern, note),
+        "INSERT INTO feedback(event_id, verdict, concern, camera, note) VALUES (?, ?, ?, ?, ?)",
+        (event_id, verdict, concern, camera or None, note),
     )
     return int(cur.lastrowid)
 

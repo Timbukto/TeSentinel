@@ -219,8 +219,11 @@ library database:
   routine foot traffic is boring even with people in frame, while an
   animal or an attentive cyclist is interesting) and *concern*
   (none / low / medium / high vandalism-damage risk). Interesting does
-  not mean threatening. Stored in the DB (same data as the CLI
-  `feedback` command, with `--concern`)
+  not mean threatening. Labels may be tagged to a specific camera
+  angle (or the whole event); the event-level verdict aggregates to
+  the highest interest/concern across its labels, so a cat in one
+  angle isn't erased by a boring label on another. Stored in the DB
+  (same data as the CLI `feedback` command, `--concern`/`--camera`)
 - Removal: "Remove footage (keep my label)" moves the library copy to
   `trash/` (30-day restorable window; `restore-event` reverses,
   `purge-trash` deletes aged entries) without changing the saved
