@@ -1,21 +1,26 @@
-# Handoff — resume here (waiting on the owner's Tesla USB thumbstick)
+# Handoff — resume here (post-reboot cleanup first, then labelling)
 
-_Last updated: night 1 build session. Project paused until the owner provides
-the thumbstick with real parked Sentry clips. Everything below is the state
+_Last updated at the TeSentinel rename (PR #30) + erratic-window fix (PR #29).
+First job after reboot: finish the folder cleanup in the checklist below,
+then continue owner labelling/calibration. Everything below is the state
 needed to resume without re-deriving it._
 
 ## TL;DR
 
 - **Repo:** https://github.com/Timbukto/TeSentinel (public, MIT, branch `main`)
-- **Head commit:** `a13c325` (Add MIT LICENSE). History (newest→oldest):
-  `a13c325` LICENSE · `b9196b5` HF smoke test · `4af86ec` web UI ·
-  `9507cfb` public-sample compat · `d3acd90` MVP pipeline.
-- **Built & verified:** CLI pipeline (ingest→analyse→ranked report), local web
-  review UI, laptop + desktop-4060 profiles, doctor/bootstrap scripts.
-  23 unit tests pass. Detector (YOLO) integration verified on CPU.
-- **Not yet done (blocked on thumbstick):** Phase 0 validation on the owner's
-  real parked SentryClips + threshold tuning; GPU detector/VLM runs on the
-  RTX 4060 desktop happen after that.
+- **Head commit:** `6e2f610` (Rename Tesla_Sentry_AI to TeSentinel, PR #30).
+  Recent history (newest→oldest): `6e2f610` rename (#30) ·
+  `8e5dfbd` sustained windows from detection runs (#29) ·
+  `b4baef6` erratic split into violent vs sustained (#28) ·
+  `9f1e14a` owner-activity family markers (#26).
+- **Built & verified:** CLI pipeline (ingest→decrypt→analyse→ranked report),
+  local web review UI, laptop + desktop-4060 profiles, doctor/bootstrap
+  scripts. 45 unit tests pass locally and in CI. Detector (YOLO) verified.
+  The owner's real library has been decrypted + analysed locally (local only;
+  nothing personal is in this repo — see publish-hygiene rules in GUIDE).
+- **Not yet done:** owner labelling toward a diverse calibration set, then
+  scoring/filter calibration from stored series + labels; final logo lockup
+  and README screenshots (synthetic demo data only) once the UI settles.
 - **Safety invariants:** original footage is never deleted/moved/modified;
   thumbstick is read-only source; footage/DBs/weights are gitignored and
   never committed; web UI binds `127.0.0.1` only.
@@ -31,6 +36,30 @@ needed to resume without re-deriving it._
   because a per-user install pre-existed), `gh` authenticated as
   `Timbukto`. Owner was about to reboot after installing game-dev
   libraries (Blender/Godot etc.) — irrelevant to this project.
+
+## Post-reboot checklist (do first in the new chat)
+
+1. **Workspace:** open `<Projects>\TeSentinel` (the renamed folder). If a
+   session/workspace still points at the old path, repoint it to TeSentinel.
+2. **Delete the empty leftover folder** `<Projects>\Tesla_Sentry_AI` — but
+   VERIFY EMPTY FIRST (`Get-ChildItem -Force` count must be 0). Its contents
+   were purged after a verified copy; the empty root stayed locked by the
+   running app's watcher, and reboot-scheduled removal failed (non-elevated).
+   After reboot it should delete normally (Explorer or `Remove-Item`).
+   If it is NOT empty, stop and inspect — do not force-delete unknown files.
+3. **Git:** on `main`, working tree clean, `origin` =
+   `https://github.com/Timbukto/TeSentinel.git`. Pull first if needed
+   (this handoff lands via PR before the reboot).
+4. **Restart the UI** (it does not survive reboot):
+   `.\.venv\Scripts\python.exe -u -m tesentinel serve --library <library> --port 18765`
+   then check `/healthz`. NOTE: module is now `tesentinel`, not the old name.
+5. **Before any new decrypt run:** recheck the Tesla token expiry WITHOUT
+   printing the token (it lives only in the gitignored `.env`); get a fresh
+   token via the leak-safe flow in GUIDE if expired.
+6. **Then the thinking work:** continue owner labelling (diverse set incl.
+   low-scoring/disagreement cases), calibrate scoring/offline filters from
+   stored series + labels, and validate camera-reduction / driving-segment /
+   peak-trim ideas on labelled data before adopting any of them.
 
 ## What exists
 
