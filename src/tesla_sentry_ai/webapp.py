@@ -166,6 +166,12 @@ pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
 .focustab{display:inline-flex;align-items:center;gap:8px;font-weight:600}
 .focustab img{width:72px;height:44px;object-fit:cover;border-radius:4px;display:block}
 .focustab.active{border-color:var(--amber);background:var(--panel2)}
+.focustab.nomoments{opacity:.45}
+.focustab.nomoments img{filter:grayscale(80%)}
+.campanel.nomoment{opacity:.55}
+.campanel.nomoment video{filter:grayscale(70%)}
+.campanel.nomoment.active{opacity:1}
+.campanel.nomoment.active video{filter:none}
 .focustab small{color:var(--mut);font-weight:500}
 .focuswrap .campanel{display:none;margin:0}
 .focuswrap .campanel.active{display:block}
@@ -626,6 +632,26 @@ def _ensure_best_frame(sheet_path: Path, out_path: Path,
     return out_path
 
 
+def _thumb_cam(e: dict[str, Any]) -> Optional[str]:
+    """Queue hero camera: the angle with the most moment windows when
+    series data exists, else front/repeater/back priority as before."""
+    sheets = e.get("contact_sheets") or {}
+    if not sheets:
+        return None
+    series_all = ((e.get("metrics") or {}).get("series") or {})
+    dets_all = ((e.get("metrics") or {}).get("detections") or {})
+    best_cam, best_key = None, (-1, -1.0)
+    for cam in sheets:
+        windows = _peak_windows(series_all.get(cam) or [], dets_all.get(cam) or [])
+        key = (len(windows), sum(float(w.get("peak_pct") or 0) for w in windows))
+        if key > best_key:
+            best_cam, best_key = cam, key
+    if best_cam and best_key[0] > 0:
+        return best_cam
+    return next((c for c in ("front", "left_repeater", "right_repeater", "back")
+                 if c in sheets), next(iter(sheets), None))
+
+
 def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str, Any]]:
     """Merge 1s-binned samples into motion/proximity windows worth reviewing.
 
@@ -823,11 +849,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                        f'title="{html.escape("; ".join(_greasons))}">Guidance exemplar</span>')
             if _is_reanalysed(e) and not _migration_complete(events):
                 fb += '<span class="badge reanalysed">Re-analysed</span>'
-            sheets = e.get("contact_sheets") or {}
-            thumb_cam = next(
-                (c for c in ("front", "left_repeater", "right_repeater", "back") if c in sheets),
-                next(iter(sheets), None),
-            )
+            thumb_cam = _thumb_cam(e)
             zoom_attr = ""
             if thumb_cam:
                 _sheet_url = f"/events/{e['id']}/contact/{quote(thumb_cam)}"
@@ -936,10 +958,23 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 return None
 
         _metrics_pre = (event["metrics"] or {}).get("cameras") or {}
-        best_cam = (
-            max(cams, key=lambda c: float((_metrics_pre.get(c) or {}).get("peak_diff") or 0))
-            if cams else None
-        )
+        _series_all = (event["metrics"] or {}).get("series") or {}
+        _dets_all = (event["metrics"] or {}).get("detections") or {}
+        _has_series = any(_series_all.values())
+        _windows_by_cam = {
+            c: _peak_windows(_series_all.get(c) or [], _dets_all.get(c) or []) for c in cams
+        }
+        if any(_windows_by_cam.values()):
+            best_cam = max(
+                cams,
+                key=lambda c: (len(_windows_by_cam[c]),
+                               sum(float(w.get("peak_pct") or 0) for w in _windows_by_cam[c])),
+            )
+        elif cams:
+            best_cam = max(
+                cams, key=lambda c: float((_metrics_pre.get(c) or {}).get("peak_diff") or 0))
+        else:
+            best_cam = None
         cam_data: dict[str, Any] = {}
         panels = []
         for cam in cams:
@@ -975,9 +1010,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 for s in ((event["metrics"] or {}).get("segments") or [])
                 if isinstance(s, dict)
             }
-            _series = ((event["metrics"] or {}).get("series") or {}).get(cam) or []
-            _dets = ((event["metrics"] or {}).get("detections") or {}).get(cam) or []
-            _windows = _peak_windows(_series, _dets)
+            _windows = _windows_by_cam.get(cam, [])
 
             def _seg_classes(seg: dict) -> list[str]:
                 classes: list[str] = []
@@ -1031,7 +1064,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 if _cm else ""
             )
             panels.append(f"""
-<section class="panel campanel{' active' if cam == best_cam else ''}" data-cam-panel="{html.escape(cam)}">
+<section class="panel campanel{' active' if cam == best_cam else ''}{' nomoment' if _has_series and not _windows else ''}" data-cam-panel="{html.escape(cam)}">
   <div class="cardhead">
     <div><strong>{html.escape(CAMERA_LABELS.get(cam, cam))}</strong>
       <span class="sub">{len(cam_files)} segment(s) · {total:.0f}s timeline{_motion_bits}</span></div>
@@ -1044,13 +1077,16 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 </section>""")
         videos = panels
         focus_tabs = "".join(
-            f'<button type="button" class="focustab{" active" if cam == best_cam else ""}" '
+            f'<button type="button" class="focustab{" active" if cam == best_cam else ""}'
+            f'{" nomoments" if _has_series and not _windows_by_cam.get(cam) else ""}" '
             f'data-focus-cam="{html.escape(cam)}" aria-selected="{"true" if cam == best_cam else "false"}">'
             + (f'<img src="/events/{event_id}/best/{quote(cam)}" alt="" loading="lazy" '
                f'onerror="this.onerror=null;this.src=&quot;/events/{event_id}/contact/{quote(cam)}&quot;">'
                if cam in (event["contact_sheets"] or {})
                else f'<span aria-hidden="true">{html.escape(cam[:2].upper())}</span>')
-            + f'<span>{html.escape(CAMERA_LABELS.get(cam, cam))}</span><small>{len(cam_data[cam]["segments"])} seg</small></button>'
+            + f'<span>{html.escape(CAMERA_LABELS.get(cam, cam))}</span>'
+            f'<small>{len(cam_data[cam]["segments"])} seg'
+            f'{(" · " + str(len(_windows_by_cam.get(cam, []))) + " moments") if _has_series else ""}</small></button>'
             for cam in cams
         )
         # Contact sheets are used for queue thumbnails and camera tabs only;

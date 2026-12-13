@@ -207,7 +207,15 @@ class TestWebUi(unittest.TestCase):
             _migration_complete,
             _is_static_event,
             _peak_windows,
+            _thumb_cam,
         )
+
+        # Queue hero picks the angle with moment windows when series exist.
+        thumb_ev = {"contact_sheets": {"front": "x", "back": "y"},
+                    "metrics": {"series": {"back": [[0, 10, 30]]}, "detections": {}}}
+        self.assertEqual(_thumb_cam(thumb_ev), "back")
+        self.assertEqual(_thumb_cam({"contact_sheets": {"front": "x", "back": "y"},
+                                     "metrics": {}}), "front")
 
         import numpy as np
 
