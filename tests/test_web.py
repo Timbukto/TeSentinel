@@ -192,6 +192,9 @@ class TestWebUi(unittest.TestCase):
         # preset-button row and "Tag named" form are gone.
         self.assertIn("const data=new FormData(form)", faces_page)
         self.assertIn('.facecard select[name="person"]', faces_page)
+        # Save sits right-aligned on its own row under the full-width
+        # dropdown (never orphaned/wrapped unpredictably on narrow cards).
+        self.assertIn(".tag-form button{flex:none;margin-left:auto}", faces_page)
         self.assertNotIn("Tag named", faces_page)
         self.assertIn("name optional", faces_page)
         self.assertIn("Tag Enrollment Faces", faces_page)

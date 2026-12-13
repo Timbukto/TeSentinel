@@ -112,10 +112,10 @@ h3{font-size:15px}
 .person-add-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
 .person-add-form input{max-width:220px}
 .facecard select{max-width:100%}
-.tag-form{align-items:center;gap:8px}
-.tag-form label{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px}
+.tag-form{gap:6px}
+.tag-form label{flex:1 1 100%;min-width:0;display:flex;align-items:center;gap:6px}
 .tag-form select{flex:1 1 auto;min-width:0;width:100%}
-.tag-form button{flex:none}
+.tag-form button{flex:none;margin-left:auto}
 .familystrip{display:flex;gap:10px 22px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
 .familystrip .person-add-form{margin:0}
 .familystrip .person-remove-form{display:flex;gap:8px;align-items:center}
