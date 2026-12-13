@@ -26,6 +26,10 @@ Every Sentry trigger saves ~11 minutes from up to 6 cameras — and firmware
   (vandalism risk) — then keep only super-interesting or genuine-concern
   footage. Everything else can be bulk-removed to a 30-day trash while its
   labels/metrics stay in the DB to keep improving the filters.
+- **Built to improve together:** one shared labelling taxonomy everywhere,
+  designed so anonymized feature/label records can be pooled across owners
+  to improve filters for everyone — footage, faces, plates and biometric
+  templates never leave your machine (see Guide §6.4).
 - **Local and private:** thumbstick is read-only, the web UI binds to
   localhost only, and tokens/clips/DBs are gitignored by design.
 

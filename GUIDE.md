@@ -270,6 +270,49 @@ stored series) will be validated against exactly these medium/high-labelled
 gray cases before being trusted — there is deliberately no speculative
 ding-detector ahead of labelled examples.
 
+Owner/family recognition is a possible later phase, not current scope
+(no face recognition is performed today). If a feasibility spike shows
+faces are usable at Sentry-camera resolution, one or two clearest owner
+exemplars — face visible, close to camera — would be retained as
+enrolment/validation material, templates stored only locally and only
+for consenting household members. A non-match would never be treated as
+evidence of threat (unknown people are usually innocent). Until that
+spike, one canonical owner exemplar is enough; the rest can be removed
+after review, with labels/metrics retained.
+
+### 6.4 Community calibration — crowdsourced tagging, privacy first
+
+The long-term goal is a community-improved tagging/filtering system: many
+owners labelling their own footage with the *same* taxonomy, so filters
+learn from patterns no single driver sees enough of (door-ding signatures,
+novel subjects, erratic behaviour in busy lots). The sharing unit is
+**data about events, never the events themselves**:
+
+**Shareable (anonymized feature/label records):**
+- Interest × Concern verdicts (whole-event and per-camera exception labels), door tags, and short notes with personal details removed
+- Per-camera aggregates and 1-second binned series (motion peaks, person counts/areas/streaks, detector label counts, segment summaries)
+- Coarse context only: time bucket (hour, not exact timestamp), indoor/outdoor or lot type, day/night — never precise location, VIN, plates, or filenames
+
+**Never share:**
+- Video frames/clips, faces, license plates, or exact timestamps/locations
+- Face-recognition templates/embeddings or any identity enrolment data — owner/family recognition, if ever built, is local-only enrolment on the owner's machine
+- Tesla tokens, `.env` values, library databases, or anything that can re-identify a person, vehicle or place
+
+**Shared recognition means shared filters, not a face database:** pooled
+anonymized records improve door-ding signatures, novelty handling and
+erratic-behaviour detection for everyone, while identity (if it ever
+exists) stays on each owner's own machine. Retention follows the same rule
+for every contributor: keep pixels only for super-interesting, genuine-concern,
+or guidance-exemplar footage (label/score disagreements, novel subjects,
+possible dings) until its pattern is redundant (≥3 labelled examples), then
+remove to trash — the retained label/metric record is the contribution.
+
+> Status: the taxonomy, retention rules and anonymized record shape above
+> are the community protocol. An export command for anonymized calibration
+> records is planned future work; until it lands, contributions are code,
+> filter rules, and labelled-feature findings described in issues/PRs —
+> never uploaded footage or templates.
+
 ## 7. Retention: save almost nothing, safely
 
 Intended long-term rule: **keep footage only if it is very interesting, a genuine concern, or a guidance exemplar** (a label/score disagreement or novel subject that teaches the filters — protected from *bulk* removal until its pattern has ≥3 labelled examples, then it retires like the rest).
