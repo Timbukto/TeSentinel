@@ -194,7 +194,7 @@ boring, the queue’s **Same-spot routine** panel groups each spot cluster
 cluster: it labels the cluster’s still-unlabelled, non-erratic direct
 neighbours of a boring anchor `boring`/`none` in one click — the routine
 baseline. Events already labelled otherwise (e.g. one interesting find) and
-erratic-looking exceptions (violent spike or sustained close presence) are
+erratic-looking exceptions (sudden frame spike or sustained close presence) are
 named in the panel and never touched; those few stay yours to review
 individually. On an event page, **Top moment sign-off** carries the same
 bulk with it: tick *also label similar events boring* (on by default when
@@ -212,7 +212,7 @@ busy-spot visit, review in this order and stop after step 3:
    for a noted departure).
 3. **Top few between** — at most the top 3 unlabelled interior events by
    score (plus any erratic exceptions the panel names — never bulk-skip a
-   violent/sustained one unexamined).
+   sudden-spike/sustained one unexamined).
 4. Everything else in between is the routine baseline: the panel’s one
    click labels it boring, or it can wait unlabelled without costing you a
    viewing. A 48-trigger market afternoon is a 5-event review, not 48.
@@ -426,8 +426,8 @@ to spare and consent (step 7) is sorted:
    follow from that description: visible contact → `definite_ding` +
    high concern; door swing that might reach the car → `possible_ding` +
    medium; repeated close proximity without touch → interesting +
-   medium; a vehicle-pass spike → interesting/low, never “violent
-   person”. Descriptions describe observable action only — never intent
+   medium; a vehicle-pass spike → interesting/low — a sudden frame
+   spike says nothing about intent. Descriptions describe observable action only — never intent
    or identity — and land verbatim in the applied note.
 4. **Proposals, not labels.** The agent fills each verdict block
    (moment, risk flags, interest × concern, camera, door tag, separate

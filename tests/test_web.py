@@ -886,7 +886,7 @@ class TestWebUi(unittest.TestCase):
                 "cameras": {"front": {"peak_diff": 30, "max_pct_changed": 90}},
                 "detector": {}})
             self.assertTrue(_is_violent(violent_ev))
-            # Series-only violent (older analysis without the aggregate):
+            # Series-only sudden spike (older analysis without the aggregate):
             # must agree with the detail page's VIOLENT window badge.
             series_violent = ev_full(9, s2, metrics={
                 "cameras": {"front": {"peak_diff": 30}},
@@ -921,6 +921,29 @@ class TestWebUi(unittest.TestCase):
         d = self.client.get(f"/events/{self.event_id}")
         self.assertIn('id="erraticToggle"', d.text)
         self.assertIn(">Sustained presence<", d.text)
+        # The >=85% frame-change spike is labelled descriptively (it says
+        # nothing about intent): "Sudden spike" on queue + detail, and the
+        # chip offers the same filter under that name.
+        with db.connect(db.default_db_path(self.library)) as conn:
+            db.init_db(conn)
+            db.upsert_analysis(conn, self.event_id, {
+                "score": 82.0, "tier": "review",
+                "reasons": ["Sustained motion in front camera"],
+                "metrics": {
+                    "cameras": {"front": {"samples": 30, "mean_diff": 4.2,
+                                          "peak_diff": 95.0, "active_ratio": 0.8,
+                                          "max_pct_changed": 90.0}},
+                    "contact_sheets": {"front": str(sheet)},
+                },
+                "vlm": None, "status": "ok", "error": None,
+            })
+        q = self.client.get("/").text
+        self.assertIn(">Sudden spike<", q)
+        self.assertIn("Sudden Spike Only", q)
+        self.assertNotIn("Violent spike", q)
+        d = self.client.get(f"/events/{self.event_id}")
+        self.assertIn(">Sudden spike<", d.text)
+        self.assertNotIn("Violent spike", d.text)
 
     def test_static_and_peak_helpers(self):
         from tesentinel.webapp import (
@@ -1054,7 +1077,7 @@ class TestWebUi(unittest.TestCase):
              [23, 0.3, 0.3], [24, 0.3, 0.3]],
         )
         flags = {w["t0"]: w["erratic"] for w in ew}
-        self.assertTrue(flags[10])   # violent frame change
+        self.assertTrue(flags[10])   # sudden frame change (spike)
         self.assertTrue(flags[20])   # close person lingering 5 bins
         self.assertFalse(flags[40])  # ordinary motion moment
         vflags = {w["t0"]: (w["violent"], w["sustained"]) for w in ew}

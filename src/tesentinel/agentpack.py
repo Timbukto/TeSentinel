@@ -83,8 +83,8 @@ else biggest change) and the contact sheet (sampled frames in time order).
   `possible_ding` + concern `medium` when contact is plausible but the
   angle cannot confirm or deny it; `door_no_risk` when geometry rules
   contact out.
-- Same-spot neighbours share a background, not a verdict: a violent spike
-  or a close lingering person must still be judged on its own event.
+- Same-spot neighbours share a background, not a verdict: a sudden frame
+  spike or a close lingering person must still be judged on its own event.
 - **Describe first, tag second.** In `moment:` write what observably
   happens at the critical keyframe — who/what, action, position relative
   to the car, any contact — with camera and approximate sheet time. Your
@@ -92,9 +92,9 @@ else biggest change) and the contact sheet (sampled frames in time order).
   observable contact -> `definite_ding` + high concern; door swing that
   might reach the car -> `possible_ding` + medium; repeated close
   proximity without touch -> interesting + medium; a vehicle-pass spike
-  is interesting/low, not violence by a person. Never label a *person*
-  dangerous or violent (intent/identity); describe the action and let
-  the axes carry the risk.
+  is interesting/low — a sudden frame spike says nothing about intent.
+  Never label a *person* dangerous or violent (intent/identity);
+  describe the action and let the axes carry the risk.
 - A single still is not the video. If the frames cannot support a call,
   use `unsure`, low confidence, and say what in the video would settle it.
 

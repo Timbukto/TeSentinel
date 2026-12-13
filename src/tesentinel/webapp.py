@@ -1186,7 +1186,7 @@ def _is_violent(e: dict[str, Any]) -> bool:
     """Singular excessive moment: >=85% of a camera frame changed at once.
 
     Reads the per-camera aggregate, falling back to the persisted 1s
-    series (the same source the detail page's VIOLENT window badge uses)
+    series (the same source the detail page's sudden-spike window badge uses)
     so older analyses without the aggregate still count/filter/guard
     consistently with what the detail page shows.
     """
@@ -1245,7 +1245,7 @@ def _is_sustained(e: dict[str, Any]) -> bool:
 
 def _is_erratic(e: dict[str, Any]) -> bool:
     """Umbrella guard (same-spot bulk labelling, Erratic-only filter):
-    violent spike OR sustained close presence. Brief close passers-by in
+    sudden frame spike OR sustained close presence. Brief close passers-by in
     busy lots are routine moments and do not protect an event."""
     return _is_violent(e) or _is_sustained(e)
 
@@ -1486,7 +1486,7 @@ def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str
     _flush_run()
 
     for w in windows:
-        # Two distinct flavours, tagged separately: violent = one singular
+        # Two distinct flavours, tagged separately: sudden spike = one singular
         # excessive change; sustained = a close person lingering in the
         # window (busy-lot brief passers-by are routine moments).
         w["violent"] = bool(w["peak_pct"] >= 85)
@@ -1690,7 +1690,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             if _is_reanalysed(e) and not _migration_complete(events):
                 fb += '<span class="badge reanalysed">Re-analysed</span>'
             if _is_violent(e):
-                fb += '<span class="badge violent">Violent spike</span>'
+                fb += '<span class="badge violent">Sudden spike</span>'
             if _is_sustained(e):
                 fb += '<span class="badge sustained">Sustained presence</span>'
             if "definite_ding" in (e.get("tags") or []):
@@ -1865,7 +1865,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <a class="stat" href="/?tier=unanalysed">Not Analysed <b>{counts.get('unanalysed', 0)}</b></a>
     {reanalysed_stat_html}
     <a class="stat" href="/?erratic=1">Erratic Only <b>{sum(1 for e in events if _is_erratic(e))}</b></a>
-    <a class="stat" href="/?violent=1">Violent Only <b>{sum(1 for e in events if _is_violent(e))}</b></a>
+    <a class="stat" href="/?violent=1">Sudden Spike Only <b>{sum(1 for e in events if _is_violent(e))}</b></a>
     <a class="stat" href="/?sustained=1">Sustained Only <b>{sum(1 for e in events if _is_sustained(e))}</b></a>
     <a class="stat" href="/faces">Face Enrollment <b>{sum(c for p, c in faces.selection_counts(lib.library).items() if p not in ('other', 'not_us', 'unsure'))}</b></a>
   </div>
@@ -2431,7 +2431,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 if "staticseg" in classes:
                     tags.append("static — little change")
                 if "violentseg" in classes:
-                    tags.append("violent spike inside")
+                    tags.append("sudden spike inside")
                 if "sustainedseg" in classes:
                     tags.append("sustained presence inside")
                 detail = f" — {', '.join(tags)}" if tags else ""
@@ -2456,7 +2456,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 _mbtns = "".join(
                     f'<button type="button" class="{" ".join(c for c, ok in (("erraticbtn", w.get("erratic")), ("violentbtn", w.get("violent")), ("sustainedbtn", w.get("sustained"))) if ok)}" data-seg data-cam="{html.escape(cam)}" '
                     f'data-offset="{w["t0"]}" title="peak frame change {w["peak_pct"]:.0f}%'
-                    f'{" — VIOLENT" if w.get("violent") else ""}{" — SUSTAINED" if w.get("sustained") else ""}">'
+                    f'{" — SUDDEN SPIKE" if w.get("violent") else ""}{" — SUSTAINED" if w.get("sustained") else ""}">'
                     f'{_fmt12(base + timedelta(seconds=w["t0"])) if base else f"{w["t0"] // 60}:{w["t0"] % 60:02d}"}</button>'
                     for w in _windows
                 )
@@ -2652,8 +2652,9 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             _tbase = _cam_base.get(_top_cam)
             _tlabel = (_fmt12(_tbase + timedelta(seconds=_tw["t0"]))
                        if _tbase else f"{int(_tw['t0']) // 60}:{int(_tw['t0']) % 60:02d}")
+            _ttag_labels = {"violent": "Sudden spike", "sustained": "Sustained"}
             _ttags = "".join(
-                f' <span class="badge {"violent" if _k == "violent" else "sustained"}">{_k.upper()}</span>'
+                f' <span class="badge {"violent" if _k == "violent" else "sustained"}">{_ttag_labels[_k]}</span>'
                 for _k in ("violent", "sustained") if _tw.get(_k))
             _top_missing = any(
                 not Path(f.get("library_path") or "").exists()
@@ -2764,7 +2765,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <p class="eyebrow">Sentry event</p>
   <div class="titlerow">{_badge(event["tier"])}
     {'<span class="badge reanalysed">Re-analysed</span>' if _is_reanalysed(event) and not _migration_done else ''}
-    {'<span class="badge violent">Violent spike</span>' if _is_violent(event) else ''}
+    {'<span class="badge violent">Sudden spike</span>' if _is_violent(event) else ''}
     {'<span class="badge sustained">Sustained presence</span>' if _is_sustained(event) else ''}
     {'<span class="badge family">Family</span>' if "family" in (event.get("tags") or []) else ''}
     <h1>#{event['id']} {html.escape(event['name'])}</h1>
