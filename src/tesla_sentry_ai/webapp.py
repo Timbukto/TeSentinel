@@ -533,7 +533,9 @@ def _display_reasons(e: dict[str, Any]) -> list[str]:
 
 
 def _best_tile_index(gray_tiles: list) -> int:
-    """Index of the tile most different from the median tile (the odd one out)."""
+    """Index of the most interesting tile: most different from the median
+    tile, weighted by the tile's own structure so blank/black/white outlier
+    tiles (zero variance) cannot win by deviation alone."""
     if not gray_tiles:
         return -1
     if len(gray_tiles) == 1:
@@ -542,7 +544,11 @@ def _best_tile_index(gray_tiles: list) -> int:
 
     stack = np.stack(gray_tiles)
     median = np.median(stack, axis=0)
-    scores = [float(np.abs(t - median).mean()) for t in gray_tiles]
+    scores = []
+    for t in gray_tiles:
+        diff = float(np.abs(t - median).mean())
+        structure = min(1.0, float(np.std(t)) / 25.0)
+        scores.append(diff * structure)
     return int(max(range(len(scores)), key=lambda i: scores[i]))
 
 

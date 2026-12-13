@@ -189,8 +189,10 @@ class TestWebUi(unittest.TestCase):
 
         import numpy as np
 
+        checker = ((np.indices((42, 64)).sum(axis=0) % 2) * 255).astype(float)
         tiles = [np.zeros((42, 64)), np.zeros((42, 64)),
-                 np.full((42, 64), 255.0), np.zeros((42, 64))]
+                 checker, np.full((42, 64), 255.0)]
+        # Structured differing tile wins; the uniform white tile must not.
         self.assertEqual(_best_tile_index(tiles), 2)
         self.assertEqual(_best_tile_index([]), -1)
         self.assertEqual(_best_tile_index(tiles[:1]), 0)
