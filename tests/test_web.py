@@ -457,6 +457,22 @@ class TestWebUi(unittest.TestCase):
         self.assertEqual(vflags[20], (False, True))
         self.assertEqual(vflags[40], (False, False))
 
+        # A lingering DISTANT person (small box, low frame change) never
+        # qualifies as a motion bin, so no motion window forms around them.
+        # Detection rows arrive ~5s apart; a 31-row run must still surface
+        # as a sustained window (event badge without a moment was the bug).
+        distant_series = [[t, 1, 2] for t in range(0, 155, 5)]
+        distant_dets = [[t, 0.04, 0.04] for t in range(0, 155, 5)]
+        dw = _peak_windows(distant_series, distant_dets)
+        self.assertEqual(len(dw), 1)
+        self.assertEqual(dw[0]["t0"], 0)
+        self.assertTrue(dw[0]["sustained"])
+        self.assertFalse(dw[0]["violent"])
+        self.assertGreaterEqual(dw[0]["person_bins"], 25)
+        # A short distant presence is routine: no window at all.
+        brief_dets = [[t, 0.04, 0.04] for t in range(0, 50, 5)]
+        self.assertEqual(_peak_windows(distant_series[:10], brief_dets), [])
+
         person_reasons = _camera_person_reasons({"detections": {
             "back": [[0, 0.0, 0.0], [1, 0.20, 0.20], [2, 0.10, 0.10], [3, 0.0, 0.0]],
             "front": [[0, 0.0, 0.0]],

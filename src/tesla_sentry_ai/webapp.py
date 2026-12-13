@@ -850,13 +850,78 @@ def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str
                 "max_person_area": person_area,
                 "person_bins": 1 if person_area > 0 else 0,
             })
+    # Sustained-presence windows derived directly from detection runs: a
+    # lingering person may never qualify as a motion bin (small/distant,
+    # low frame change), yet the run itself is the moment worth jumping to.
+    # This keeps window-level sustained aligned with event-level streaks.
+    # Detection rows are sampled ~5s apart (not 1s like the motion series),
+    # and the global streak counts consecutive sampled frames, so a run
+    # tolerates gaps up to 15s between person rows.
+    series_by_t = {
+        int(float(r[0])): float(r[2])
+        for r in (series or [])
+        if isinstance(r, (list, tuple)) and len(r) >= 3
+    }
+    det_rows = sorted(
+        (r for r in (detections or []) if isinstance(r, (list, tuple)) and len(r) >= 3),
+        key=lambda r: float(r[0]),
+    )
+    run_start = run_last = None
+    run_len = 0
+    run_max = 0.0
+
+    def _flush_run() -> None:
+        if run_start is None or not (
+                run_len >= 25 or (run_max >= 0.25 and run_len >= 5)):
+            return
+        t0, t1 = int(round(run_start)), int(round(run_last))
+        peak_pct = max((series_by_t.get(t, 0.0) for t in range(t0, t1 + 1)), default=0.0)
+        score = max(peak_pct / 20.0, run_max / 0.12)
+        for w in windows:
+            if w["t0"] <= t1 + 8 and t0 <= w["t1"] + 8:
+                w["t0"] = min(w["t0"], t0)
+                w["t1"] = max(w["t1"], t1)
+                w["peak_pct"] = max(w["peak_pct"], peak_pct)
+                w["score"] = max(w["score"], round(score, 2))
+                w["max_person_area"] = max(w["max_person_area"], run_max)
+                w["person_bins"] += run_len
+                return
+        windows.append({
+            "t0": t0, "t1": t1, "peak_pct": peak_pct, "score": round(score, 2),
+            "max_person_area": run_max, "person_bins": run_len,
+        })
+
+    for r in det_rows:
+        t = float(r[0])
+        area = float(r[1])
+        if area > 0 and (run_start is None or t - run_last <= 15):
+            if run_start is None or t - run_last > 15:
+                run_start = t
+                run_len = 0
+                run_max = 0.0
+            run_len += 1
+            run_max = max(run_max, area)
+            run_last = t
+        elif area > 0:
+            _flush_run()
+            run_start = run_last = t
+            run_len = 1
+            run_max = area
+        else:
+            _flush_run()
+            run_start = run_last = None
+            run_len = 0
+            run_max = 0.0
+    _flush_run()
+
     for w in windows:
         # Two distinct flavours, tagged separately: violent = one singular
         # excessive change; sustained = a close person lingering in the
         # window (busy-lot brief passers-by are routine moments).
         w["violent"] = bool(w["peak_pct"] >= 85)
         w["sustained"] = bool(
-            w["max_person_area"] >= 0.25 and w["person_bins"] >= 5)
+            (w["max_person_area"] >= 0.25 and w["person_bins"] >= 5)
+            or w["person_bins"] >= 25)
         w["erratic"] = bool(w["violent"] or w["sustained"])
     ranked = sorted(windows, key=lambda w: w["score"], reverse=True)
     selected = ranked[:limit] + [w for w in ranked[limit:] if w["erratic"]]
