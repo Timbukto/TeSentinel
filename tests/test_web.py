@@ -194,13 +194,19 @@ class TestWebUi(unittest.TestCase):
         reasons = _guidance_reasons(ev("somewhat_interesting", "likely_boring", {"dog": 4}))
         self.assertEqual(len(reasons), 2)
         self.assertIn("dog×4", reasons[1])
-        # Guidance exemplars are bulk-protected only until the calibration
-        # set exists (20 labelled events); then they retire like the rest.
+        # Guidance exemplars are bulk-protected until their pattern is
+        # redundant (>=3 labelled examples of each pattern they carry);
+        # unrelated routine labels do not retire them.
         exemplar = ev("somewhat_interesting", "likely_boring", {"dog": 4})
-        self.assertFalse(_bulk_eligible(exemplar, 19))
-        self.assertTrue(_bulk_eligible(exemplar, 20))
-        self.assertFalse(_bulk_eligible(ev("very_interesting", "review"), 99))
-        self.assertFalse(_bulk_eligible(ev("boring", "review", concern="high"), 99))
+        labelled = [exemplar]
+        self.assertFalse(_bulk_eligible(exemplar, labelled))
+        labelled += [ev("somewhat_interesting", "likely_boring", {"dog": 1}),
+                     ev("interesting", "brief_look", {"cat": 2}),
+                     ev("boring", "review"),
+                     ev("interesting", "likely_boring")]
+        self.assertTrue(_bulk_eligible(exemplar, labelled))
+        self.assertFalse(_bulk_eligible(ev("very_interesting", "review"), labelled))
+        self.assertFalse(_bulk_eligible(ev("boring", "review", concern="high"), labelled))
 
         static = {"cameras": {"front": {"max_pct_changed": 10, "peak_diff": 3}}}
         busy = {"cameras": {"front": {"max_pct_changed": 45, "peak_diff": 21}}}

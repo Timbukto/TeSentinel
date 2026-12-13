@@ -389,19 +389,39 @@ def _merged_path(library: Path, event_id: int, camera: str,
     return out
 
 
+def _guidance_patterns(e: dict[str, Any]) -> set[str]:
+    """Teaching patterns an event exemplifies: 'disagreement' (human label
+    vs score tier conflict) and/or 'novel' (animal/bike subject class)."""
+    verdict = e.get("latest_feedback")
+    patterns: set[str] = set()
+    if verdict in ("somewhat_interesting", "interesting") and e.get("tier") in (
+            "likely_boring", "brief_look"):
+        patterns.add("disagreement")
+    if verdict == "boring" and e.get("tier") == "review":
+        patterns.add("disagreement")
+    counts = ((e.get("metrics") or {}).get("detector") or {}).get("counts_by_label") or {}
+    if verdict in ("somewhat_interesting", "interesting", "very_interesting") and any(
+            int(counts.get(k) or 0) > 0
+            for k in ("dog", "cat", "bicycle", "motorcycle", "bird")):
+        patterns.add("novel")
+    return patterns
+
+
 def _guidance_reasons(e: dict[str, Any]) -> list[str]:
     """Why an event is a guidance exemplar (empty list = not one)."""
     verdict = e.get("latest_feedback")
+    patterns = _guidance_patterns(e)
     reasons: list[str] = []
-    if verdict in ("somewhat_interesting", "interesting") and e.get("tier") in (
-            "likely_boring", "brief_look"):
-        reasons.append("you rated it more interesting than its score tier")
-    if verdict == "boring" and e.get("tier") == "review":
-        reasons.append("you rated it boring despite a REVIEW score")
-    counts = ((e.get("metrics") or {}).get("detector") or {}).get("counts_by_label") or {}
-    novel = {k: int(counts.get(k) or 0) for k in ("dog", "cat", "bicycle", "motorcycle", "bird")}
-    novel = {k: v for k, v in novel.items() if v > 0}
-    if novel and verdict in ("somewhat_interesting", "interesting", "very_interesting"):
+    if "disagreement" in patterns:
+        if verdict == "boring":
+            reasons.append("you rated it boring despite a REVIEW score")
+        else:
+            reasons.append("you rated it more interesting than its score tier")
+    if "novel" in patterns:
+        counts = ((e.get("metrics") or {}).get("detector") or {}).get("counts_by_label") or {}
+        novel = {k: int(counts.get(k) or 0)
+                 for k in ("dog", "cat", "bicycle", "motorcycle", "bird")}
+        novel = {k: v for k, v in novel.items() if v > 0}
         reasons.append("novel subject detected: " + ", ".join(f"{k}×{v}" for k, v in novel.items()))
     return reasons
 
@@ -414,19 +434,25 @@ def _is_guidance_exemplar(e: dict[str, Any]) -> bool:
     return bool(_guidance_reasons(e))
 
 
-def _bulk_eligible(e: dict[str, Any], labelled_count: int) -> bool:
+def _bulk_eligible(e: dict[str, Any], labelled_events: list[dict[str, Any]]) -> bool:
     """Retention rule for bulk removal: labelled, concern none/low, below
-    very-interesting — and guidance exemplars only once the calibration
-    set exists (>=20 labelled events), after which they retire like any
-    other routine footage (labels/metrics stay in the DB)."""
+    very-interesting — and guidance exemplars only once their pattern is
+    redundant (>=3 labelled events share each pattern they exemplify).
+    Routine labels alone never retire an exemplar from a novel pattern."""
     if not e.get("latest_feedback"):
         return False
     if e["latest_feedback"] == "very_interesting":
         return False
     if e.get("latest_concern") not in ("none", "low"):
         return False
-    if _is_guidance_exemplar(e) and labelled_count < 20:
-        return False
+    patterns = _guidance_patterns(e)
+    if patterns:
+        counts: dict[str, int] = {}
+        for ev in labelled_events:
+            for p in _guidance_patterns(ev):
+                counts[p] = counts.get(p, 0) + 1
+        if any(counts.get(p, 0) < 3 for p in patterns):
+            return False
     return True
 
 
@@ -637,8 +663,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <ul class="reasons">{reasons}</ul>
   </div>
 </article>""")
-        _labelled_count = sum(1 for e in events if e.get("latest_feedback"))
-        eligible = [e for e in events if _bulk_eligible(e, _labelled_count)]
+        _labelled_events = [e for e in events if e.get("latest_feedback")]
+        eligible = [e for e in events if _bulk_eligible(e, _labelled_events)]
         bulk_html = ""
         if eligible:
             bulk_html = (
@@ -970,13 +996,13 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     @app.post("/remove-eligible")
     def post_remove_eligible():
         # Bulk retention rule: keep pixels only for very-interesting,
-        # medium/high-concern, unlabelled, and (until 20 events are
-        # labelled) guidance-exemplar events. Everything else labelled
-        # routine goes to trash; its data stays in the DB.
+        # medium/high-concern, unlabelled, and guidance-exemplar events
+        # whose pattern isn't yet redundant (>=3 labelled examples).
+        # Everything else labelled routine goes to trash; data stays in DB.
         _events = lib.load_all()
-        _labelled_count = sum(1 for e in _events if e.get("latest_feedback"))
+        _labelled_events = [e for e in _events if e.get("latest_feedback")]
         for e in _events:
-            if not _bulk_eligible(e, _labelled_count):
+            if not _bulk_eligible(e, _labelled_events):
                 continue
             try:
                 library_manage.remove_event(lib.library, str(e["id"]), db_path=lib.db_path)
