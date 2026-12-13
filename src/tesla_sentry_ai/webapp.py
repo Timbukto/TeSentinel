@@ -587,10 +587,25 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <ul class="reasons">{reasons}</ul>
   </div>
 </article>""")
+        eligible = [
+            e for e in events
+            if e.get("latest_feedback")
+            and e["latest_feedback"] != "very_interesting"
+            and e.get("latest_concern") in ("none", "low")
+        ]
+        bulk_html = ""
+        if eligible:
+            bulk_html = (
+                '<form method="post" action="/remove-eligible" '
+                f"onsubmit=\"return confirm('Remove {len(eligible)} labelled routine events to trash? "
+                "Very-interesting, medium/high-concern and unlabelled events are kept.')\">"
+                f'<button type="submit" class="dangerbtn">Remove {len(eligible)} labelled routine events</button></form>'
+            )
         body = f"""
 <header class="head">
   <p class="eyebrow">Tesla Sentry AI · Local review</p>
   <h1>Tesla Sentry review queue</h1>
+  {bulk_html}
   <div class="stats">
     <span class="stat">{len(events)} events</span>
     <a class="stat" href="/?tier=review">Review <b>{counts.get('review', 0)}</b></a>
@@ -897,6 +912,24 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return RedirectResponse(url=f"/events/{event_id}", status_code=303)
+
+    @app.post("/remove-eligible")
+    def post_remove_eligible():
+        # Bulk retention rule: only labelled events with concern none/low
+        # and verdict below very_interesting are removed. Unlabelled,
+        # very-interesting, and medium/high-concern events are always kept.
+        for e in lib.load_all():
+            if not e.get("latest_feedback"):
+                continue
+            if e["latest_feedback"] == "very_interesting":
+                continue
+            if e.get("latest_concern") not in ("none", "low"):
+                continue
+            try:
+                library_manage.remove_event(lib.library, str(e["id"]), db_path=lib.db_path)
+            except (LookupError, OSError):
+                continue
+        return RedirectResponse(url="/", status_code=303)
 
     @app.get("/files/{file_id}")
     def serve_file(file_id: int):

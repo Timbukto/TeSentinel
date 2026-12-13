@@ -230,7 +230,11 @@ library database:
   Labels, scores, per-camera aggregates/series and DB lineage are kept
   for calibration after removal; the thumbstick original is never
   touched. After purge the raw footage is gone, so future filters must
-  work from the retained metrics/labels
+  work from the retained metrics/labels. The queue's bulk action
+  removes every event you've labelled routine (concern none/low and
+  below very-interesting) in one go — unlabelled events are never
+  bulk-removed. Intended retention: keep only very-interesting or
+  genuine-concern footage long-term
 - `GET /api/events` and `/healthz` for scripting; video served with HTTP
   range support so seeking is responsive
 

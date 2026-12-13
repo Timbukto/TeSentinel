@@ -149,6 +149,13 @@ class TestWebUi(unittest.TestCase):
         self.assertIn("2026-01-01_10-00-00", back.text)
         self.assertIn("2026-01-01_10-00-00", self.client.get("/").text)
 
+        # Bulk removal takes labelled routine events (somewhat + low here)…
+        r = self.client.post("/remove-eligible", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertNotIn("2026-01-01_10-00-00", self.client.get("/").text)
+        self.client.post(f"/events/{self.event_id}/restore")
+        self.assertIn("2026-01-01_10-00-00", self.client.get("/").text)
+
         # Very-interesting / high-concern labels block removal entirely.
         self.client.post(
             f"/events/{self.event_id}/feedback",
@@ -157,6 +164,9 @@ class TestWebUi(unittest.TestCase):
         r = self.client.post(f"/events/{self.event_id}/remove", follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         self.assertEqual(r.headers["location"], f"/events/{self.event_id}")
+        self.assertIn("2026-01-01_10-00-00", self.client.get("/").text)
+        # …and bulk removal must also skip it.
+        self.client.post("/remove-eligible", follow_redirects=False)
         self.assertIn("2026-01-01_10-00-00", self.client.get("/").text)
 
     def test_static_and_peak_helpers(self):
