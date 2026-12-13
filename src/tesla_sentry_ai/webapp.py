@@ -1427,7 +1427,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       contact; tag door-no-risk when the geometry rules contact out, and definite ding only
       when contact is actually visible. Rewatching can't
       resolve a possible ding — tag it, note the angle/time, and move on; no need to
-      go check the car each time.</p>
+      go check the car each time. Owner signs in footage: car drives away after entry,
+      powered frunk, handles presenting / mirrors unfolding on approach.</p>
       <form class="feedbackform" method="post" action="/events/{event_id}/feedback">
         <label>Camera <select name="camera">
           <option value="" selected>Whole event</option>
