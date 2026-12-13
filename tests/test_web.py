@@ -139,13 +139,24 @@ class TestWebUi(unittest.TestCase):
             db.init_db(conn)
             row = conn.execute(
                 "SELECT verdict, concern FROM feedback ORDER BY id DESC LIMIT 1").fetchone()
-            self.assertEqual((row["verdict"], row["concern"]), ("boring", "none"))
+            # Removal preserves the saved label; it does not rewrite it to boring.
+            self.assertEqual((row["verdict"], row["concern"]), ("somewhat_interesting", "low"))
 
         r = self.client.post(f"/events/{self.event_id}/restore", follow_redirects=False)
         self.assertEqual(r.status_code, 303)
         back = self.client.get(f"/events/{self.event_id}")
         self.assertEqual(back.status_code, 200)
         self.assertIn("2026-01-01_10-00-00", back.text)
+        self.assertIn("2026-01-01_10-00-00", self.client.get("/").text)
+
+        # Very-interesting / high-concern labels block removal entirely.
+        self.client.post(
+            f"/events/{self.event_id}/feedback",
+            data={"verdict": "very_interesting", "concern": "high", "note": "tampering"},
+        )
+        r = self.client.post(f"/events/{self.event_id}/remove", follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], f"/events/{self.event_id}")
         self.assertIn("2026-01-01_10-00-00", self.client.get("/").text)
 
     def test_static_and_peak_helpers(self):

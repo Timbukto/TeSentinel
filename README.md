@@ -221,11 +221,16 @@ library database:
   (none / low / medium / high vandalism-damage risk). Interesting does
   not mean threatening. Stored in the DB (same data as the CLI
   `feedback` command, with `--concern`)
-- Removal: "Mark boring & remove footage" records a boring/none label
-  and moves the library copy to `trash/` (30-day restorable window;
-  `restore-event` reverses, `purge-trash` deletes aged entries).
-  Labels, scores and DB lineage are kept for calibration; the
-  thumbstick original is never touched
+- Removal: "Remove footage (keep my label)" moves the library copy to
+  `trash/` (30-day restorable window; `restore-event` reverses,
+  `purge-trash` deletes aged entries) without changing the saved
+  Interest/Concern labels. Intended for no-vandalism footage that is
+  not very interesting — even if somewhat interesting (e.g. animals, a
+  cyclist); very-interesting or high-concern events cannot be removed.
+  Labels, scores, per-camera aggregates/series and DB lineage are kept
+  for calibration after removal; the thumbstick original is never
+  touched. After purge the raw footage is gone, so future filters must
+  work from the retained metrics/labels
 - `GET /api/events` and `/healthz` for scripting; video served with HTTP
   range support so seeking is responsive
 

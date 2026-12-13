@@ -770,6 +770,21 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         err_html = f'<p class="err">{html.escape(str(event["error"]))}</p>' if event.get("error") else ""
         score = event["score"] or 0
         bar_w = max(0, min(100, score))
+        _latest_fb = event["feedback"][0] if event.get("feedback") else {}
+        _can_remove = (_latest_fb.get("verdict") != "very_interesting"
+                       and _latest_fb.get("concern") != "high")
+        if _can_remove:
+            remove_form_html = (
+                f'<form class="feedbackform" method="post" action="/events/{event_id}/remove" '
+                f"onsubmit=\"return confirm('Remove footage to trash for 30 days? "
+                f"Your saved label stays unchanged.')\">"
+                '<button type="submit" class="dangerbtn">Remove footage (keep my label)</button></form>'
+            )
+        else:
+            remove_form_html = (
+                '<p class="hint">Kept: very-interesting or high-concern events '
+                'cannot be removed.</p>'
+            )
 
         body = f"""
 <p class="back"><a href="/">← Queue</a></p>
@@ -831,12 +846,11 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         <label>Note <input name="note" size="40" placeholder="what caught your eye? e.g. cat, biker (low threat), owner cleaning…"></label>
         <button type="submit">Save feedback</button>
       </form>
-      <form class="feedbackform" method="post" action="/events/{event_id}/remove"
-            onsubmit="return confirm('Remove this event footage to trash for 30 days? Your boring label stays saved.')">
-        <button type="submit" class="dangerbtn">Mark boring &amp; remove footage</button>
-      </form>
+      {remove_form_html}
       <p class="hint">Removal moves only the library copy to trash (restorable for 30 days;
-      stick original untouched). Most routine events should go this way.</p>
+      stick original untouched) and keeps your saved Interest/Concern label unchanged.
+      Use it for no-vandalism footage that is not very interesting — even if somewhat
+      interesting (cats, a biker) — most routine events should go this way.</p>
     </section>
     <h2 style="margin:4px 0 10px">Camera motion metrics</h2>
     <div class="tablewrap"><table><tr><th>Camera</th><th>Samples</th><th>Mean Δ</th><th>Peak Δ</th><th>Active</th><th>Max % changed</th></tr>{rows}</table></div>
@@ -865,8 +879,11 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         event = lib.load_one(event_id)
         if event is None:
             raise HTTPException(status_code=404, detail="event not found")
-        if not event.get("removed_at"):
-            lib.add_feedback(event_id, "boring", "removed via UI", concern="none")
+        latest = event["feedback"][0] if event.get("feedback") else {}
+        if latest.get("verdict") == "very_interesting" or latest.get("concern") == "high":
+            # Removal is for no-vandalism, not-very-interesting footage only;
+            # the saved label is never rewritten to justify deletion.
+            return RedirectResponse(url=f"/events/{event_id}", status_code=303)
         try:
             library_manage.remove_event(lib.library, str(event_id), db_path=lib.db_path)
         except LookupError as exc:
