@@ -104,7 +104,7 @@ h3{font-size:15px}
 .brandlogo{width:44px;height:44px;flex:none}
 .brandrow h1{margin:2px 0 0}
 .facelink{margin-left:auto}
-.person-details-form{display:grid;grid-template-columns:1fr;gap:8px;margin:4px 0}
+.facecard .person-details-form{display:grid;grid-template-columns:1fr;gap:8px;margin:4px 0}
 .person-details-form label{display:flex;flex-direction:column;gap:4px;min-width:0}
 .person-details-form label:has(>input[type="checkbox"]){flex-direction:row;align-items:center}
 .person-details-form input[type="text"],.person-details-form input[type="month"]{width:100%;box-sizing:border-box;min-width:0}

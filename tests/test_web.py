@@ -195,6 +195,8 @@ class TestWebUi(unittest.TestCase):
         # Save sits right-aligned on its own row under the full-width
         # dropdown (never orphaned/wrapped unpredictably on narrow cards).
         self.assertIn(".tag-form button{flex:none;margin-left:auto}", faces_page)
+        # Config fields stack full-width (grid must outrank .facecard form).
+        self.assertIn(".facecard .person-details-form{display:grid", faces_page)
         self.assertNotIn("Tag named", faces_page)
         self.assertIn("name is optional", faces_page)
         self.assertIn("Tag Enrollment Faces", faces_page)
