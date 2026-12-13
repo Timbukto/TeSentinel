@@ -11,6 +11,7 @@ from __future__ import annotations
 import html
 import json
 import mimetypes
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
@@ -99,6 +100,9 @@ button:hover{background:#262b31;transform:translateY(-1px)}
 button:active{transform:translateY(0) scale(.98)}
 input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--amber)}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px 18px;margin:14px 0}
+.campanel{margin:0}
+.segbar{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.segbar button{font-size:12px;font-variant-numeric:tabular-nums;padding:4px 10px}
 .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
 table{border-collapse:collapse;width:100%;background:var(--panel)}
 td,th{border-bottom:1px solid var(--line);padding:8px 12px;font-size:13px;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -124,34 +128,88 @@ pre{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
 """
 
 _SYNC_JS = """
-const vids = Array.from(document.querySelectorAll('video[data-cam]'));
+// One player per camera; each player's segments form one timeline
+// (segment offsets are wall-clock seconds from that camera's first segment).
+const camData = JSON.parse(document.getElementById('cam-segments').textContent);
+const players = {};
+document.querySelectorAll('video[data-cam]').forEach(el=>{
+  players[el.dataset.cam] = el;
+  const cd = camData[el.dataset.cam];
+  el._seg = cd ? cd.segments[0] : null;
+});
+const vids = Object.values(players);
 const seek = document.getElementById('seek');
 const scrubbing = {v:false};
+const maxTotal = Math.max(0, ...Object.values(camData).map(c=>c.total || 0));
+if(seek) seek.max = maxTotal;
+function segAt(cam, t){
+  const segs = camData[cam].segments;
+  let chosen = segs[0];
+  for(const s of segs){ if(s.offset <= t + 0.01) chosen = s; }
+  return chosen;
+}
+function globalT(cam){
+  const el = players[cam];
+  return (el && el._seg ? el._seg.offset : 0) + (el ? (el.currentTime || 0) : 0);
+}
+function loadSeg(cam, seg, localT, play){
+  const el = players[cam];
+  if(!el || !seg) return;
+  if(el._seg && el._seg.file_id === seg.file_id){
+    if(localT != null && Math.abs(el.currentTime - localT) > 0.35) el.currentTime = localT;
+    if(play && el.paused) el.play().catch(()=>{});
+    return;
+  }
+  el._seg = seg;
+  el.dataset.fileId = seg.file_id;
+  el.src = seg.url;
+  el.addEventListener('loadedmetadata', ()=>{
+    if(localT != null){ try{ el.currentTime = localT; }catch(e){} }
+    if(play) el.play().catch(()=>{});
+  }, {once:true});
+}
+function syncTo(t, play){
+  Object.keys(players).forEach(cam=>{
+    const seg = segAt(cam, t);
+    loadSeg(cam, seg, Math.max(0, t - seg.offset), !!play);
+  });
+}
+function anyPlaying(){ return vids.some(x=>!x.paused); }
 function syncPlay(){ vids.forEach(x=>{ if(x.paused) x.play().catch(()=>{}); }); }
 function syncPause(){ vids.forEach(x=>x.pause()); }
-function syncTo(t){ vids.forEach(x=>{ if(Math.abs(x.currentTime-t)>0.35) x.currentTime=t; }); }
 document.getElementById('playAll').addEventListener('click', syncPlay);
 document.getElementById('pauseAll').addEventListener('click', syncPause);
 vids.forEach(v=>{
+  const cam = v.dataset.cam;
   v.addEventListener('play', ()=>{ vids.forEach(x=>{ if(x!==v && x.paused) x.play().catch(()=>{}); }); });
   v.addEventListener('pause', ()=>{ vids.forEach(x=>{ if(x!==v && !x.paused) x.pause(); }); });
-  v.addEventListener('loadedmetadata', ()=>{ if(seek && !seek.max || seek.max==='0') seek.max = v.duration || 0; });
+  v.addEventListener('ended', ()=>{
+    const segs = camData[cam].segments;
+    const i = segs.indexOf(v._seg);
+    if(i >= 0 && i < segs.length - 1) syncTo(segs[i+1].offset, true);
+  });
   v.addEventListener('timeupdate', ()=>{
-    if(!scrubbing.v && seek && document.activeElement!==seek) seek.value = v.currentTime;
-    if(Math.abs(v.currentTime - (vids[0] ? vids[0].currentTime : v.currentTime)) > 0.5) syncTo(v.currentTime);
+    const t = globalT(cam);
+    if(!scrubbing.v && seek && document.activeElement!==seek) seek.value = t;
+    const firstCam = Object.keys(players)[0];
+    if(firstCam && cam !== firstCam && Math.abs(t - globalT(firstCam)) > 0.6)
+      syncTo(globalT(firstCam), anyPlaying());
   });
 });
 if(seek){
   seek.addEventListener('pointerdown', ()=>scrubbing.v=true);
   seek.addEventListener('pointerup', ()=>scrubbing.v=false);
-  seek.addEventListener('input', ()=>syncTo(parseFloat(seek.value)));
+  seek.addEventListener('input', ()=>syncTo(parseFloat(seek.value), anyPlaying()));
 }
 document.getElementById('rate').addEventListener('change', e=>{
   vids.forEach(x=>x.playbackRate = parseFloat(e.target.value));
 });
+document.querySelectorAll('[data-seg]').forEach(btn=>{
+  btn.addEventListener('click', ()=>syncTo(parseFloat(btn.dataset.offset), true));
+});
 document.querySelectorAll('input[data-cam-toggle]').forEach(cb=>{
   cb.addEventListener('change', ()=>{
-    document.querySelectorAll('[data-cam-wrap="'+cb.dataset.camToggle+'"]').forEach(w=>{
+    document.querySelectorAll('[data-cam-panel="'+cb.dataset.camToggle+'"]').forEach(w=>{
       w.style.display = cb.checked ? '' : 'none';
     });
   });
@@ -386,14 +444,62 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             f'<label><input type="checkbox" checked data-cam-toggle="{html.escape(c)}"> '
             f'{html.escape(c)}</label>' for c in cams
         )
-        videos = []
-        for f in event["files"]:
-            videos.append(f"""
-<div data-cam-wrap="{html.escape(f['camera'])}">
-  <div><strong>{html.escape(f['camera'])}</strong> <small>{html.escape(f['filename'])}</small></div>
-  <video controls muted playsinline preload="metadata" data-cam="{html.escape(f['camera'])}"
-         src="/files/{f['id']}"></video>
-</div>""")
+        # One player per camera; its 1-minute segment files form a single
+        # timeline (offsets from wall-clock segment start times in filenames).
+        def _seg_start(filename: str):
+            try:
+                return datetime.strptime(filename[:19], "%Y-%m-%d_%H-%M-%S")
+            except (ValueError, TypeError):
+                return None
+
+        cam_data: dict[str, Any] = {}
+        panels = []
+        for cam in cams:
+            cam_files = sorted(
+                (f for f in event["files"] if f["camera"] == cam),
+                key=lambda f: f["filename"],
+            )
+            starts = [_seg_start(f["filename"]) for f in cam_files]
+            base = next((s for s in starts if s is not None), None)
+            segments = []
+            for i, f in enumerate(cam_files):
+                if base is not None and starts[i] is not None:
+                    offset = (starts[i] - base).total_seconds()
+                else:
+                    offset = i * 60.0
+                nxt = next((s for s in starts[i + 1:] if s is not None), None)
+                if nxt is not None and starts[i] is not None:
+                    duration = (nxt - starts[i]).total_seconds()
+                else:
+                    duration = float(f.get("duration_sec") or 60.0)
+                segments.append({
+                    "file_id": int(f["id"]),
+                    "filename": f["filename"],
+                    "url": f"/files/{f['id']}",
+                    "offset": float(offset),
+                    "duration": float(duration),
+                    "label": starts[i].strftime("%H:%M:%S") if starts[i] else f"seg {i + 1}",
+                })
+            total = (segments[-1]["offset"] + segments[-1]["duration"]) if segments else 0.0
+            cam_data[cam] = {"total": float(total), "segments": segments}
+            seg_buttons = "".join(
+                f'<button type="button" data-seg data-cam="{html.escape(cam)}" '
+                f'data-offset="{s["offset"]:.0f}" title="{html.escape(s["filename"])}">'
+                f'{html.escape(s["label"])}</button>'
+                for s in segments
+            )
+            first = cam_files[0]
+            panels.append(f"""
+<section class="panel campanel" data-cam-panel="{html.escape(cam)}">
+  <div class="cardhead">
+    <div><strong>{html.escape(cam)}</strong>
+      <span class="sub">{len(cam_files)} segment(s) · {total:.0f}s timeline</span></div>
+  </div>
+  <video controls muted playsinline preload="metadata" data-cam="{html.escape(cam)}"
+         data-file-id="{first['id']}" src="/files/{first['id']}"></video>
+  <div class="segbar">{seg_buttons}</div>
+</section>""")
+        videos = panels
         sheets = "".join(
             f'<div><div><strong>{html.escape(cam)}</strong></div>'
             f'<img class="sheet" src="/events/{event_id}/contact/{quote(cam)}" alt="{html.escape(cam)} contact sheet"></div>'
@@ -465,6 +571,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <button type="submit">Save feedback</button>
   </form>
 </section>
+<script id="cam-segments" type="application/json">{json.dumps(cam_data).replace("</", "<\\/")}</script>
 <script>{_SYNC_JS}</script>
 """
         return _page(f"Event #{event_id} {event['name']}", body)
