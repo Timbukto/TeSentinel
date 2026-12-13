@@ -80,7 +80,9 @@ class TestWebUi(unittest.TestCase):
         self.assertNotIn('id="playAll"', r.text)
         self.assertIn("/merged/front", r.text)
         self.assertIn('id="replay"', r.text)
-        self.assertIn('id="rate"', r.text)
+        self.assertIn('data-rate="4"', r.text)
+        self.assertIn(">4×<", r.text)
+        self.assertNotIn('id="rate"', r.text)
         self.assertIn('name="verdict"', r.text)
         self.assertIn("/contact/front", r.text)
 
@@ -171,14 +173,15 @@ class TestWebUi(unittest.TestCase):
 
     def test_static_and_peak_helpers(self):
         from tesla_sentry_ai.webapp import (
+            _bulk_eligible,
             _guidance_reasons,
             _is_guidance_exemplar,
             _is_static_event,
             _peak_windows,
         )
 
-        def ev(verdict, tier, counts=None):
-            return {"latest_feedback": verdict, "tier": tier,
+        def ev(verdict, tier, counts=None, concern="none"):
+            return {"latest_feedback": verdict, "latest_concern": concern, "tier": tier,
                     "metrics": {"detector": {"counts_by_label": counts or {}}}}
 
         # Guidance exemplars: disagreement cases and novel subjects.
@@ -191,6 +194,13 @@ class TestWebUi(unittest.TestCase):
         reasons = _guidance_reasons(ev("somewhat_interesting", "likely_boring", {"dog": 4}))
         self.assertEqual(len(reasons), 2)
         self.assertIn("dog×4", reasons[1])
+        # Guidance exemplars are bulk-protected only until the calibration
+        # set exists (20 labelled events); then they retire like the rest.
+        exemplar = ev("somewhat_interesting", "likely_boring", {"dog": 4})
+        self.assertFalse(_bulk_eligible(exemplar, 19))
+        self.assertTrue(_bulk_eligible(exemplar, 20))
+        self.assertFalse(_bulk_eligible(ev("very_interesting", "review"), 99))
+        self.assertFalse(_bulk_eligible(ev("boring", "review", concern="high"), 99))
 
         static = {"cameras": {"front": {"max_pct_changed": 10, "peak_diff": 3}}}
         busy = {"cameras": {"front": {"max_pct_changed": 45, "peak_diff": 21}}}

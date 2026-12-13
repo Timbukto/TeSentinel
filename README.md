@@ -236,7 +236,9 @@ library database:
   bulk-removed. Intended retention: keep only very-interesting,
   genuine-concern, or guidance-exemplar footage (label/score
   disagreements and novel subjects that teach the filters) long-term;
-  everything else is trashed, with its label/metric data retained in
+  guidance exemplars are bulk-protected only until 20 events have been
+  labelled (the calibration set), after which they retire too.
+  Everything else is trashed, with its label/metric data retained in
   the DB for calibration
 - `GET /api/events` and `/healthz` for scripting; video served with HTTP
   range support so seeking is responsive

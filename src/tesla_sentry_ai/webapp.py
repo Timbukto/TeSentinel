@@ -137,7 +137,9 @@ input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--ambe
 .moments{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
 .moments .mlabel{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 .moments button{font-size:12px;font-variant-numeric:tabular-nums;border-color:#7a5a1e;background:#2a2113}
-.controls.simple{position:static;margin-top:12px}
+.controls.simple{position:sticky;top:0;z-index:6;margin:0 0 12px}
+.speedbtns{display:inline-flex;gap:6px;align-items:center}
+.speedbtns button.active{border-color:var(--amber);background:var(--panel2);color:var(--amber)}
 .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
 table{border-collapse:collapse;width:100%;background:var(--panel)}
 td,th{border-bottom:1px solid var(--line);padding:8px 12px;font-size:13px;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -221,10 +223,12 @@ if(replayBtn) replayBtn.addEventListener('click', ()=>{
   wantPlaying = true;
   syncTo(0, true);
 });
-const rateSel = document.getElementById('rate');
-if(rateSel) rateSel.addEventListener('change', e=>{
-  const r = parseFloat(e.target.value);
-  allVids.forEach(x=>{ x.playbackRate = r; });
+document.querySelectorAll('[data-rate]').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    const r = parseFloat(btn.dataset.rate);
+    allVids.forEach(x=>{ x.playbackRate = r; });
+    document.querySelectorAll('[data-rate]').forEach(b=>b.classList.toggle('active', b===btn));
+  });
 });
 const focusTabs = Array.from(document.querySelectorAll('[data-focus-cam]'));
 const showAllBtn = document.getElementById('showAll');
@@ -408,6 +412,22 @@ def _is_guidance_exemplar(e: dict[str, Any]) -> bool:
     event the user found at least somewhat interesting. Bulk removal skips
     these; explicit single-event removal remains the owner's choice."""
     return bool(_guidance_reasons(e))
+
+
+def _bulk_eligible(e: dict[str, Any], labelled_count: int) -> bool:
+    """Retention rule for bulk removal: labelled, concern none/low, below
+    very-interesting — and guidance exemplars only once the calibration
+    set exists (>=20 labelled events), after which they retire like any
+    other routine footage (labels/metrics stay in the DB)."""
+    if not e.get("latest_feedback"):
+        return False
+    if e["latest_feedback"] == "very_interesting":
+        return False
+    if e.get("latest_concern") not in ("none", "low"):
+        return False
+    if _is_guidance_exemplar(e) and labelled_count < 20:
+        return False
+    return True
 
 
 def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str, Any]]:
@@ -617,13 +637,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <ul class="reasons">{reasons}</ul>
   </div>
 </article>""")
-        eligible = [
-            e for e in events
-            if e.get("latest_feedback")
-            and e["latest_feedback"] != "very_interesting"
-            and e.get("latest_concern") in ("none", "low")
-            and not _is_guidance_exemplar(e)
-        ]
+        _labelled_count = sum(1 for e in events if e.get("latest_feedback"))
+        eligible = [e for e in events if _bulk_eligible(e, _labelled_count)]
         bulk_html = ""
         if eligible:
             bulk_html = (
@@ -858,14 +873,16 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       {focus_tabs}
       <button id="showAll" type="button" aria-pressed="false">All angles</button>
     </div>
-    <div id="camwrap" class="focuswrap">{''.join(videos) if videos else '<p>No video files recorded for this event.</p>'}</div>
     <div class="controls simple">
       <button id="replay" type="button">↺ Replay from start</button>
-      <label>Speed <select id="rate">
-        <option value="0.5">0.5×</option><option value="1" selected>1×</option>
-        <option value="1.5">1.5×</option><option value="2">2×</option>
-        <option value="3">3×</option><option value="4">4×</option></select></label>
+      <span>Speed</span>
+      <span class="speedbtns" role="group" aria-label="Playback speed">
+        <button type="button" data-rate="1" class="active">1×</button>
+        <button data-rate="2">2×</button>
+        <button data-rate="4">4×</button>
+      </span>
     </div>
+    <div id="camwrap" class="focuswrap">{''.join(videos) if videos else '<p>No video files recorded for this event.</p>'}</div>
     <p class="hint">One angle at a time, full width — the timeline is the whole event for this angle,
     merged from its one-minute segments. Time buttons jump between minutes, Moments jump to the action.
     All angles shows every view at once.</p>
@@ -953,17 +970,13 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     @app.post("/remove-eligible")
     def post_remove_eligible():
         # Bulk retention rule: keep pixels only for very-interesting,
-        # medium/high-concern, unlabelled, and guidance-exemplar events
-        # (label/score disagreements, novel subjects). Everything else
-        # labelled routine goes to trash; its data stays in the DB.
-        for e in lib.load_all():
-            if not e.get("latest_feedback"):
-                continue
-            if e["latest_feedback"] == "very_interesting":
-                continue
-            if e.get("latest_concern") not in ("none", "low"):
-                continue
-            if _is_guidance_exemplar(e):
+        # medium/high-concern, unlabelled, and (until 20 events are
+        # labelled) guidance-exemplar events. Everything else labelled
+        # routine goes to trash; its data stays in the DB.
+        _events = lib.load_all()
+        _labelled_count = sum(1 for e in _events if e.get("latest_feedback"))
+        for e in _events:
+            if not _bulk_eligible(e, _labelled_count):
                 continue
             try:
                 library_manage.remove_event(lib.library, str(e["id"]), db_path=lib.db_path)
