@@ -106,6 +106,22 @@ h3{font-size:15px}
 .facelink{margin-left:auto}
 .person-details-form{display:flex;gap:14px 16px;flex-wrap:wrap;align-items:center;margin:10px 0}
 .person-details-form label{display:inline-flex;gap:6px;align-items:center}
+.family-row{display:flex;align-items:flex-start;gap:8px;margin:10px 0}
+.family-row .person-details-form{flex:1;margin:0}
+.person-remove-form{flex:none;padding-top:2px}
+.remove-person{background:none;border:1px solid var(--line);border-radius:6px;color:var(--mut);padding:6px 10px;cursor:pointer}
+.remove-person:hover{color:#fca5a5;border-color:#7f1d1d}
+.person-add-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.person-add-form input{max-width:220px}
+.facecard select{max-width:100%}
+.tag-form{align-items:center}
+.portrait-thumb{width:48px;height:48px;object-fit:cover;border-radius:6px;background:#000;flex:none;display:block}
+.portrait-empty{border:1px solid var(--line);background:var(--panel2)}
+.portrait-config{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.portrait-config:empty{display:none}
+.facecard .person-details-form{margin:4px 0}
+.family-row .family-meta{align-self:center}
+.birthopt[hidden],.consentopt[hidden]{display:none!important}
 .nextbtn{display:inline-block;padding:10px 14px;border:1px solid var(--amber);border-radius:6px;color:var(--ink);text-decoration:none;font-weight:700;background:var(--panel2)}
 .nextbtn:hover{background:#2a2113}
 .bulkrow{margin:14px 0 0}
@@ -408,8 +424,7 @@ document.querySelectorAll('.facecard form').forEach(form=>{
       // (person=you/not_us/...) is missing and the tag would be cleared.
       // Set it explicitly too: synthetic/rapid clicks can lose the
       // submitter during async body serialization.
-      const data=ev.submitter?new FormData(form, ev.submitter):new FormData(form);
-      if(ev.submitter && ev.submitter.value!==undefined) data.set('person', ev.submitter.value);
+      const data=new FormData(form);
       const r=await fetch(form.getAttribute('action'),{method:'POST',body:data,headers:{'Accept':'application/json'}});
       if(!r.ok) throw new Error('tag failed: '+r.status);
       const d=await r.json();
@@ -417,11 +432,7 @@ document.querySelectorAll('.facecard form').forEach(form=>{
       const badge=card.querySelector('.facebadge');
       if(badge){ badge.textContent=d.label||'Untagged'; badge.className='badge facebadge '+(d.person?'fb-interesting':'fb-unsure'); }
 
-      card.querySelectorAll('button[name="person"]').forEach(b=>{
-        if(b.value!=='named') b.setAttribute('aria-pressed', b.value===d.person?'true':'false');
-      });
-      const namedInput=card.querySelector('input[name="person_name"]');
-      if(namedInput) namedInput.value='';
+      if(d.family_panel_html||d.persons) applyFamilyResponse(d);
       const countsEl=document.getElementById('facecounts');
       if(countsEl&&d.counts){
         countsEl.textContent=Object.entries(d.counts)
@@ -430,19 +441,89 @@ document.querySelectorAll('.facecard form').forEach(form=>{
     }catch(e){ form.submit(); }
   });
 });
+// Tag dropdown autosaves on change (the Save button remains for no-JS).
+document.querySelectorAll('.facecard select[name="person"]').forEach(sel=>{
+  sel.addEventListener('change', ()=>{
+    const f=sel.closest('form');
+    if(f&&typeof f.requestSubmit==='function') f.requestSubmit();
+    else if(f) f.submit();
+  });
+});
+// Refresh the top Family panel + every card dropdown/badge in place after
+// any tag/rename/add/remove, so the panel never goes stale until reload.
+function rebuildTagSelects(persons){
+  document.querySelectorAll('.facecard select[name="person"]').forEach(sel=>{
+    const cur=sel.value;
+    sel.textContent='';
+    const add=(v,t)=>{ const o=document.createElement('option'); o.value=v; o.textContent=t; sel.appendChild(o); };
+    add('','Untagged');
+    persons.forEach(p=>add(p.person,p.label));
+    add('not_us','Not like us');
+    sel.value=(cur===''||cur==='not_us'||persons.some(p=>p.person===cur))?cur:'';
+  });
+}
+function syncCardBadges(persons){
+  const labelOf={'not_us':'Not like us'};
+  persons.forEach(p=>{ labelOf[p.person]=p.label; });
+  document.querySelectorAll('.facecard').forEach(card=>{
+    const sel=card.querySelector('select[name="person"]');
+    const v=sel?sel.value:(card.dataset.person||'');
+    card.dataset.person=v;
+    const badge=card.querySelector('.facebadge');
+    if(badge){ badge.textContent=v?(labelOf[v]||v):'Untagged'; badge.className='badge facebadge '+(v?'fb-interesting':'fb-unsure'); }
+  });
+}
+function applyFamilyResponse(d){
+  const panel=document.getElementById('familyPanel');
+  if(panel&&d.family_panel_html) panel.outerHTML=d.family_panel_html;
+  if(d.persons){ rebuildTagSelects(d.persons); syncCardBadges(d.persons); }
+  if(d.photo_configs){
+    Object.entries(d.photo_configs).forEach(([k,html])=>{
+      document.querySelectorAll('.facecard').forEach(card=>{
+        if(card.dataset.key===k){
+          const slot=card.querySelector('.portrait-config');
+          if(slot) slot.innerHTML=html||'';
+        }
+      });
+    });
+  }
+  if(typeof bindPersonDetails==='function') bindPersonDetails();
+  if(typeof bindFamilyForms==='function') bindFamilyForms();
+  const countsEl=document.getElementById('facecounts');
+  if(countsEl&&d.counts){
+    countsEl.textContent=Object.entries(d.counts)
+      .map(([k,v])=>(d.labels&&d.labels[k]?d.labels[k]:k)+' \\u00d7'+v).join(', ');
+  }
+}
 // Family-details (per-person, photo training set) autosave — no Save button.
 // The segmented month picker fires change/input mid-entry (e.g. month typed,
 // year not yet), so month edits only autosave once the value is complete;
 // a cleared/incomplete value flushes on focus-out instead. Checkbox toggles
 // autosave immediately (unless the month is mid-entry, then focus-out wins).
+function bindPersonDetails(){
 document.querySelectorAll('.person-details-form').forEach(form=>{
+  if(form.dataset.bound) return;
+  form.dataset.bound='1';
   const month=form.querySelector('input[name="birth_year_month"]');
   const cb=form.querySelector('input[name="adult_consent"]');
+  const nameInput=form.querySelector('input[name="person_name"]');
+  const minorCb=form.querySelector('input[name="minor"]');
+  const birthWrap=form.querySelector('.birthopt');
+  const consentWrap=form.querySelector('.consentopt');
+  const syncVis=()=>{
+    const isMinor=!!(minorCb&&minorCb.checked);
+    if(birthWrap) birthWrap.hidden=!isMinor;
+    if(consentWrap) consentWrap.hidden=isMinor||form.dataset.showConsent!=='1';
+  };
+  syncVis();
   let timer=null;
   const complete=()=> !!month && /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month.value);
   const revert=(msg)=>{
     if(month) month.value=form.dataset.savedMonth||'';
     if(cb) cb.checked=form.dataset.savedChecked==='1';
+    if(nameInput) nameInput.value=form.dataset.savedName||'';
+    if(minorCb) minorCb.checked=form.dataset.savedMinor==='1';
+    syncVis();
     const s=form.querySelector('.personsaved');
     if(s) s.textContent=msg;
   };
@@ -451,6 +532,30 @@ document.querySelectorAll('.person-details-form').forEach(form=>{
     form.dataset.saving='1';
     const s=form.querySelector('.personsaved');
     if(s) s.textContent='Saving…';
+    // Rename onto an existing member would merge two people: confirm first.
+    const mergeInput=form.querySelector('input[name="merge"]');
+    if(mergeInput) mergeInput.value='';
+    if(nameInput){
+      const presets=['you','wife','daughter','son','other','not_us'];
+      const slugify=(txt)=>{
+        const sl=(txt||'').toLowerCase().trim().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,40);
+        return presets.includes(sl)?sl:sl;
+      };
+      const targetSlug=slugify(nameInput.value);
+      if(targetSlug&&targetSlug!==(form.dataset.personSlug||'')){
+        const exists=Array.from(document.querySelectorAll('.person-details-form'))
+          .some(f=>f!==form&&f.dataset.personSlug===targetSlug);
+        if(exists){
+          if(!confirm((nameInput.value||targetSlug)+' is already in the family. Merge everyone into them?')){
+            nameInput.value=form.dataset.savedName||'';
+            form.dataset.saving='';
+            if(s) s.textContent='';
+            return;
+          }
+          if(mergeInput) mergeInput.value='1';
+        }
+      }
+    }
     try{
       const r=await fetch(form.getAttribute('action'),{method:'POST',body:new FormData(form),headers:{'Accept':'application/json'}});
       if(!r.ok){
@@ -460,9 +565,18 @@ document.querySelectorAll('.person-details-form').forEach(form=>{
         return;
       }
       const d=await r.json();
-      if(month) form.dataset.savedMonth=d.birth_year_month||month.value;
-      if(cb) form.dataset.savedChecked=d.adult_consent?'1':'0';
-      if(s) s.textContent='Saved ✓';
+      if(nameInput) form.dataset.savedName=nameInput.value;
+      if(minorCb) form.dataset.savedMinor=minorCb.checked?'1':'0';
+      if(d.family_panel_html||d.persons){
+        applyFamilyResponse(d);
+        const nf=document.querySelector('.person-details-form[data-person="'+d.person+'"]');
+        const ns=nf?nf.querySelector('.personsaved'):null;
+        if(ns) ns.textContent='Saved ✓';
+      }else{
+        if(month) form.dataset.savedMonth=d.birth_year_month||month.value;
+        if(cb) form.dataset.savedChecked=d.adult_consent?'1':'0';
+        if(s) s.textContent='Saved ✓';
+      }
     }catch(e){
       revert('Not saved: network error');
     }finally{
@@ -483,6 +597,19 @@ document.querySelectorAll('.person-details-form').forEach(form=>{
       if(complete()) submit();
       return; // incomplete or cleared-while-focused: focusout flushes
     }
+    if(ev.target===minorCb){
+      // Unchecking Minor = now a consenting adult: confirm, then record it.
+      if(form.dataset.savedMinor==='1'&&!minorCb.checked){
+        if(!confirm('Mark as a consenting adult (18+)?')){
+          minorCb.checked=true;
+          syncVis();
+          return;
+        }
+        if(cb) cb.checked=true;
+        form.dataset.showConsent='1';
+      }
+      syncVis();
+    }
     if(month && month.value && !complete()) return;
     submit();
   });
@@ -495,6 +622,36 @@ document.querySelectorAll('.person-details-form').forEach(form=>{
     if(s) s.textContent='Enter both month and year';
   });
 });
+}
+bindPersonDetails();
+function bindFamilyForms(){
+  document.querySelectorAll('.person-add-form').forEach(form=>{
+    if(form.dataset.bound) return;
+    form.dataset.bound='1';
+    form.addEventListener('submit', async ev=>{
+      ev.preventDefault();
+      try{
+        const r=await fetch(form.getAttribute('action'),{method:'POST',body:new FormData(form),headers:{'Accept':'application/json'}});
+        if(!r.ok) throw new Error('add failed: '+r.status);
+        applyFamilyResponse(await r.json());
+      }catch(e){ form.submit(); }
+    });
+  });
+  document.querySelectorAll('.person-remove-form').forEach(form=>{
+    if(form.dataset.bound) return;
+    form.dataset.bound='1';
+    form.addEventListener('submit', async ev=>{
+      ev.preventDefault();
+      if(!confirm('Remove '+(form.dataset.label||'this person')+' from the family? Their tagged photos become untagged.')) return;
+      try{
+        const r=await fetch(form.getAttribute('action'),{method:'POST',body:new FormData(form),headers:{'Accept':'application/json'}});
+        if(!r.ok) throw new Error('remove failed: '+r.status);
+        applyFamilyResponse(await r.json());
+      }catch(e){ form.submit(); }
+    });
+  });
+}
+bindFamilyForms();
 """
 
 
@@ -1675,11 +1832,174 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 """
         return _page("Tesla Sentry Review Queue", body)
 
+    def _main_portrait_map() -> dict[str, str]:
+        """person slug -> key of their main portrait (first tagged photo)."""
+        selections = faces.load_selections(lib.library)
+        out: dict[str, str] = {}
+        for img in faces.list_enrollment_images(lib.library):
+            if img["source"] != "photo":
+                continue
+            sel = selections.get(img["key"]) or {}
+            person = sel.get("person", "")
+            if person == "unsure":
+                person = "not_us"
+            if not person or person in faces.TEST_ONLY_PERSONS \
+                    or faces.is_expired(sel):
+                continue
+            out.setdefault(person, img["key"])
+        return out
+
+    def _person_details_form_html(_pd: dict) -> str:
+        """Configuration form shown only on a person's main portrait card.
+
+        Minimum info: optional name label, Minor tick, and (for minors)
+        birth month/year. Everyone else is a consenting adult.
+        """
+        _show_birth = bool(_pd["minor"] and not _pd["dropped"])
+        _show_consent = bool(_pd["dropped"] or _pd["adult_consent"])
+        _minor_checked = " checked" if _show_birth else ""
+        _saved_minor = "1" if _show_birth else "0"
+        _checked = " checked" if _pd["adult_consent"] else ""
+        _saved_checked = "1" if _pd["adult_consent"] else "0"
+        _birth_hidden = "" if _show_birth else " hidden"
+        _consent_hidden = "" if _show_consent else " hidden"
+        _slug = html.escape(_pd["person"], quote=True)
+        _label_attr = html.escape(_pd["label"], quote=True)
+        return f"""
+      <form method="post" action="/faces/person-details" class="person-details-form" data-person="{_slug}" data-show-consent="{'1' if _show_consent else '0'}" data-saved-name="{_label_attr}" data-saved-month="{html.escape(_pd['birth_year_month'], quote=True)}" data-saved-checked="{_saved_checked}" data-saved-minor="{_saved_minor}">
+        <input type="hidden" name="person" value="{_slug}">
+        <input type="hidden" name="minor_present" value="1">
+        <input type="hidden" name="merge" value="">
+        <label>Name (optional) <input type="text" name="person_name" value="{_label_attr}" maxlength="40"></label>
+        <label><input type="checkbox" name="minor" value="1"{_minor_checked}> Minor (under 18)</label>
+        <label class="birthopt"{_birth_hidden}>Birth month/year <input type="month" name="birth_year_month" value="{html.escape(_pd['birth_year_month'], quote=True)}"></label>
+        <label class="consentopt"{_consent_hidden}><input type="checkbox" name="adult_consent" value="1"{_checked}> 18+ consent override</label>
+        <span class="personsaved" role="status"></span>
+      </form>"""
+
+    def _photo_configs_for_persons(persons, clear_keys=()) -> dict[str, str]:
+        """{enrollment-photo key: config-form html} for tagged photos.
+
+        Configuration lives on enrollment photos only — never on footage
+        crop cards. Every enrollment photo tagged to a person carries the
+        same form; saves return fresh html for all of them so no card of
+        that person goes stale. ``clear_keys`` are mapped to "" first.
+        """
+        configs = {k: "" for k in clear_keys if k}
+        wanted = {p for p in persons if p and p not in faces.TEST_ONLY_PERSONS}
+        if not wanted:
+            return configs
+        entries = {e["person"]: e for e in faces.person_details(lib.library)}
+        selections = faces.load_selections(lib.library)
+        for img in faces.list_enrollment_images(lib.library):
+            if img["source"] != "photo":
+                continue
+            sel = selections.get(img["key"]) or {}
+            person = sel.get("person", "")
+            if person == "unsure":
+                person = "not_us"
+            if person in wanted and person in entries \
+                    and not faces.is_expired(sel):
+                configs[img["key"]] = _person_details_form_html(entries[person])
+        return configs
+
+    def _family_panel_html() -> str:
+        """Top Family index: thumbnail + count/status per person (no inputs).
+
+        Configuration itself sits on the person's enrollment photo cards
+        below — never on footage crops — so it lines up with the face it
+        describes even when slots are nameless/numbered. This panel is the
+        auto-updating index (plus the Add form and Remove).
+        """
+        mains = _main_portrait_map()
+        anchors = {img["key"]: i for i, img
+                   in enumerate(faces.list_enrollment_images(lib.library))}
+        rows: list[str] = []
+        for _pd in faces.person_details(lib.library):
+            if _pd["dropped"]:
+                _status = f"dropped at 18 ({_pd['adult_from']}) — tick consent on their photo to restore"
+            elif _pd["minor"] and _pd["birth_year_month"]:
+                _status = f"minor until {_pd['adult_from']}"
+            else:
+                _status = ""
+            _status_suffix = f" · {html.escape(_status)}" if _status else ""
+            _slug = html.escape(_pd["person"], quote=True)
+            _label_attr = html.escape(_pd["label"], quote=True)
+            _main_key = mains.get(_pd["person"])
+            if _main_key:
+                _anchor = f"#face-{anchors[_main_key]}"
+                _thumb = (f'<a href="{_anchor}"><img class="portrait-thumb" '
+                          f'src="/faces/image/{quote(_main_key, safe="/")}" '
+                          f'alt="{_label_attr} portrait"></a>')
+                _portrait_link = f' <a href="{_anchor}">Portrait</a>'
+            else:
+                _thumb = '<span class="portrait-thumb portrait-empty" aria-hidden="true"></span>'
+                _portrait_link = ""
+            rows.append(f"""
+    <div class="family-row" data-person="{_slug}">
+      {_thumb}
+      <span class="family-meta"><strong>{html.escape(_pd['label'])}</strong> <span class="sub">{_pd['photo_count']} photo(s){_status_suffix}</span>{_portrait_link}</span>
+      <form method="post" action="/faces/person-remove" class="person-remove-form" data-label="{_label_attr}">
+        <input type="hidden" name="person" value="{_slug}">
+        <button type="submit" class="remove-person">Remove</button>
+      </form>
+    </div>""")
+        return f"""<section class="panel" id="familyPanel">
+  <h2>Family</h2>
+  <p class="hint">Add each person once (name optional — unnamed and second daughters get
+  numbered labels). Configuration sits on their <b>enrollment photos</b> below — tick
+  <b>Minor</b> there and add the birth month/year (automatic removal at 18) — never on
+  footage crops. Everyone else is a consenting adult. Renaming updates all their
+  photos. Changes autosave.</p>
+  {''.join(rows) if rows else '<p class="sub">No family members yet — add yours below.</p>'}
+  <form method="post" action="/faces/person-add" class="person-add-form">
+    <label>New family member — name optional <input type="text" name="person_name" placeholder="e.g. Ruby (optional)" maxlength="40"></label>
+    <button type="submit">Add</button>
+  </form>
+</section>
+"""
+
+    def _face_counts_labels() -> tuple[dict[str, int], dict[str, str]]:
+        raw = faces.selection_counts(lib.library)
+        persons = faces.known_persons(lib.library)
+        counts = {p["person"]: raw.get(p["person"], 0) for p in persons}
+        counts["not_us"] = raw.get("not_us", 0)
+        labels = {p["person"]: p["label"] for p in persons}
+        labels["not_us"] = faces.PERSON_LABELS["not_us"]
+        return counts, labels
+
+    def _family_payload(entry: dict | None = None) -> dict:
+        counts, labels = _face_counts_labels()
+        payload: dict = {
+            "persons": faces.known_persons(lib.library),
+            "family_panel_html": _family_panel_html(),
+            "counts": counts,
+            "labels": labels,
+        }
+        if entry:
+            payload.update({
+                "person": entry["person"], "label": entry["label"],
+                "birth_year_month": entry["birth_year_month"],
+                "adult_consent": entry["adult_consent"],
+                "adult_from": entry["adult_from"],
+                "dropped": entry["dropped"],
+                "minor": entry["minor"],
+            })
+        return payload
+
     @app.get("/faces", response_class=HTMLResponse)
     def face_enrollment():
         images = faces.list_enrollment_images(lib.library)
         selections = faces.load_selections(lib.library)
         counts = faces.selection_counts(lib.library)
+        # Dropdown people: the Family roster; on a fresh library (nothing
+        # filled out yet) fall back to the nameless preset roles so the
+        # first tag needs no setup — it auto-creates that roster row.
+        dropdown_persons = faces.known_persons(lib.library) or [
+            {"person": p, "label": faces.PERSON_LABELS[p]}
+            for p in ("you", "wife", "daughter", "son")]
+        _details_by_person = {e["person"]: e
+                              for e in faces.person_details(lib.library)}
         photo_cards: list[str] = []
         crop_cards: list[str] = []
         for idx, img in enumerate(images):
@@ -1692,42 +2012,39 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             tag_badge = (
                 f'<span class="badge facebadge fb-interesting">{html.escape(faces.person_label(sel))}</span>'
                 if person else '<span class="badge facebadge fb-unsure">Untagged</span>')
-            buttons = "".join(
-                f'<button type="submit" name="person" value="{p}"'
-                f'{" aria-pressed=\"true\"" if person == p else ""}>'
-                f'{html.escape(faces.PERSON_LABELS[p])}</button>'
-                for p in ("you", "wife", "daughter", "son", "not_us"))
-            clear = ('<button type="submit" name="person" value="">Clear</button>'
-                     if person else "")
+            options = "".join(
+                f'<option value="{html.escape(p["person"], quote=True)}"'
+                f'{" selected" if person == p["person"] else ""}>'
+                f'{html.escape(p["label"])}</option>'
+                for p in dropdown_persons)
+            # Configuration lives on enrollment photo cards only (never
+            # crops): shown when this photo is tagged to a family person.
+            _config_html = ""
+            if img["source"] == "photo" and person \
+                    and person not in faces.TEST_ONLY_PERSONS \
+                    and person in _details_by_person:
+                _config_html = _person_details_form_html(
+                    _details_by_person[person])
             card = f"""
-<figure class="facecard" id="face-{idx}" data-person="{html.escape(person)}">
+<figure class="facecard" id="face-{idx}" data-person="{html.escape(person)}" data-key="{html.escape(img['key'], quote=True)}">
   <img src="/faces/image/{quote(img['key'], safe='/')}" alt="{html.escape(img['name'])}" loading="lazy">
   <figcaption class="fname">{html.escape(img['key'])}<br>{tag_badge}</figcaption>
-  <form method="post" action="/faces/tag">
+  <form method="post" action="/faces/tag" class="tag-form">
     <input type="hidden" name="key" value="{html.escape(img['key'])}">
-    {buttons}{clear}
+    <label>Tag as <select name="person">
+      <option value=""{" selected" if not person else ""}>Untagged</option>
+      {options}
+      <option value="not_us"{" selected" if person == "not_us" else ""}>Not like us</option>
+    </select></label>
+    <button type="submit">Save</button>
   </form>
-  <form method="post" action="/faces/tag">
-    <input type="hidden" name="key" value="{html.escape(img['key'])}">
-    <input name="person_name" placeholder="Named person, e.g. each child" size="18">
-    <button type="submit" name="person" value="named">Tag named</button>
-  </form>
+  <div class="portrait-config">{_config_html}</div>
 </figure>"""
             (photo_cards if img["source"] == "photo" else crop_cards).append(card)
         photos_dir = faces.enrollment_dir(lib.library) / "photos"
-        _named_labels = {
-            sel.get("person"): sel.get("label")
-            for sel in selections.values()
-            if isinstance(sel, dict) and sel.get("person") and sel.get("label")
-        }
-        _count_parts = []
-        for p in ("you", "wife", "daughter", "son", "not_us"):
-            _count_parts.append(
-                f"<b>{html.escape(faces.PERSON_LABELS[p])} ×{counts.get(p, 0)}</b>")
-        for p in sorted(k for k in counts if k not in faces.PERSONS):
-            _count_parts.append(
-                f"<b>{html.escape(str(_named_labels.get(p) or p))} ×{counts[p]}</b>")
-        counts_line = ", ".join(_count_parts)
+        _counts, _labels = _face_counts_labels()
+        counts_line = ", ".join(
+            f"<b>{html.escape(_labels[p])} ×{_counts[p]}</b>" for p in _counts)
         sections = ""
         if photo_cards:
             sections += f'<h2>Enrollment photos</h2><div class="facegrid">{"".join(photo_cards)}</div>'
@@ -1735,59 +2052,21 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             sections += f'<h2>Footage crops</h2><div class="facegrid">{"".join(crop_cards)}</div>'
         grid = sections or ('<p>No enrollment images yet. Run a face spike survey, or drop '
                             'photos into the folder above and refresh.</p>')
-        # Per-person family details (photo training set only): birth month +
-        # adult consent are properties of the person, set once here — never
-        # repeated on every card. Autosaves on change (see _FACE_TAG_JS).
-        _person_rows = []
-        for _pd in faces.person_details(lib.library):
-            if _pd["dropped"]:
-                _status = f"dropped at 18 ({_pd['adult_from']}) — tick override to restore"
-            elif _pd["adult_consent"]:
-                _status = "adult consent recorded"
-            elif _pd["birth_year_month"]:
-                _status = f"minor until {_pd['adult_from']}"
-            else:
-                _status = "no birth month recorded"
-            _checked = " checked" if _pd["adult_consent"] else ""
-            _saved_checked = "1" if _pd["adult_consent"] else "0"
-            _person_rows.append(f"""
-    <form method="post" action="/faces/person-details" class="person-details-form" data-saved-month="{html.escape(_pd['birth_year_month'], quote=True)}" data-saved-checked="{_saved_checked}">
-      <input type="hidden" name="person" value="{html.escape(_pd['person'], quote=True)}">
-      <span><strong>{html.escape(_pd['label'])}</strong> <span class="sub">{_pd['photo_count']} photo(s) · {html.escape(_status)}</span></span>
-      <label>Birth month/year <input type="month" name="birth_year_month" value="{html.escape(_pd['birth_year_month'], quote=True)}" style="max-width:100%"></label>
-      <label><input type="checkbox" name="adult_consent" value="1"{_checked}> 18+ consent override</label>
-      <span class="personsaved" role="status"></span>
-    </form>""")
-        person_panel_html = ""
-        if _person_rows:
-            person_panel_html = f"""<section class="panel">
-  <h2>Family Details</h2>
-  <p class="hint">One row per enrolled person (from their tagged <b>photos</b> — the training
-  set). Birth month/year is optional and the exact day is never stored; from the month
-  they turn 18 the enrollment drops automatically unless the 18+ consent override is
-  recorded. Changes autosave. Strangers (“Not like us”) never appear here.</p>
-  {''.join(_person_rows)}
-</section>
-"""
+        # Family index panel (thumbnail/count/status); configuration itself
+        # sits on each person's enrollment photo cards above — never crops.
+        person_panel_html = _family_panel_html()
         body = f"""
 <p class="back"><a href="/">← Queue</a></p>
 <header class="head">
   <p class="eyebrow">Local only · never shared</p>
   <h1>Tag Enrollment Faces</h1>
-  <p class="sub">Tag only the faces you care about — untagged faces are ignored, so you
-  never need to tag everyone. Tag enrollment photos <b>You</b>, <b>Wife</b>, <b>Daughter</b>,
-  <b>Son</b>, or use <b>Tag named</b> with each family member's own name (every child gets
-  their own template). A few obvious strangers as <b>Not like us</b> help validate that family
-  templates don't false-match; if you can't tell who someone is, just leave the face
-  untagged (ignored). Enrollment tags (You/Wife/named) are only for people who have
-  consented (confirmed for this library). <b>Not like us</b> is different: a temporary
-  negative-validation tag — no template is ever built from it, the tag expires after
-  30 days, and a validation run folds its score into aggregate-only statistics, then
-  discards the footage crop and the tag. Birth month/year and consent are <b>per-person</b>
-  settings in <b>Family Details</b> below (photo training set only, autosave on change) —
-  give only the birth month/year (the exact day is never stored), and from the month they
-  turn 18 the enrollment drops automatically unless the <b>18+ consent override</b> is
-  recorded. Strangers just get <b>Not like us</b>; no birth data is ever asked for them.
+  <p class="sub">Tag only the faces you care about — untagged faces are ignored.
+  Pick the person from <b>Family</b> below (add them there first; a name is optional),
+  or <b>Not like us</b> for obvious strangers: a temporary negative-validation tag —
+  no template is ever built from it, it expires after 30 days, and a validation run
+  folds its score into aggregate-only statistics, then discards the crop and tag.
+  Only enroll consenting people; for under-18s tick <b>Minor</b> in Family and add
+  their birth month/year (exact day never stored, automatic removal at 18).
   Tags are stored only in
   <code>{html.escape(str(faces.selections_path(lib.library)))}</code> on this machine —
   never committed or sent anywhere. Currently tagged:
@@ -1808,6 +2087,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                  person_name: str = Form(""), birth_year_month: str = Form(""),
                  adult_consent: str = Form(""), birth_action: str = Form("")):
         label = None
+        _old_person = ""
+        _clear_keys: list[str] = []
         try:
             if birth_action == "birth_month":
                 # Standalone save for an already-tagged family card: keeps the
@@ -1822,13 +2103,28 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 if person and faces.is_expired(saved_sel):
                     person = ""  # matured today without override: now untagged
             else:
-                if person == "named":
+                if person == "named":  # legacy API path (UI now uses dropdown)
                     try:
                         person, label = faces.named_person(person_name)
                     except ValueError:
-                        raise HTTPException(status_code=400, detail="enter a name for Tag named")
-                elif person not in faces.PERSONS | {""}:
-                    raise HTTPException(status_code=400, detail="unknown person")
+                        raise HTTPException(status_code=400, detail="enter a name")
+                else:
+                    _known = {p["person"]: p["label"]
+                              for p in faces.known_persons(lib.library)}
+                    if person and person not in _known and person not in faces.PERSONS:
+                        raise HTTPException(status_code=400, detail="unknown person")
+                    if person in _known:
+                        label = _known[person]
+                _sels_before = faces.load_selections(lib.library)
+                _old_sel = _sels_before.get(key) or {}
+                _old_person = _old_sel.get("person", "")
+                if _old_person == "unsure":
+                    _old_person = "not_us"
+                _clear_keys = [
+                    k for k, s in _sels_before.items()
+                    if k.startswith("photos/")
+                    and (s.get("person", "") if isinstance(s, dict) else "")
+                    in (_old_person, "unsure" if _old_person == "not_us" else "")]
                 faces.save_selection(
                     lib.library, key, person, label,
                     birth_year_month=birth_year_month or None,
@@ -1838,28 +2134,18 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         if "application/json" in request.headers.get("accept", ""):
-            # Display order matching the server-rendered counts line.
-            _raw_counts = faces.selection_counts(lib.library)
-            counts = {p: _raw_counts.get(p, 0)
-                      for p in ("you", "wife", "daughter", "son", "not_us")}
-            counts.update({k: _raw_counts[k] for k in sorted(_raw_counts)
-                           if k not in counts and k != "other"})
-            selections = faces.load_selections(lib.library)
-            labels = {
-                slug: next(
-                    (faces.person_label(s) for s in selections.values()
-                     if isinstance(s, dict) and s.get("person") == slug),
-                    faces.PERSON_LABELS.get(slug, slug))
-                for slug in counts
-            }
-            saved = selections.get(key) or {}
-            return JSONResponse({
+            payload = _family_payload()
+            saved = faces.load_selections(lib.library).get(key) or {}
+            _person = "not_us" if person == "unsure" else person
+            payload["photo_configs"] = _photo_configs_for_persons(
+                [_old_person, person], clear_keys=_clear_keys)
+            payload.update({
                 "key": key,
-                "person": "not_us" if person == "unsure" else person,
-                "label": faces.person_label(saved) if person else "Untagged",
-                "counts": counts,
-                "labels": labels,
+                "person": _person,
+                "label": (payload["labels"].get(_person)
+                          or faces.person_label(saved)) if _person else "Untagged",
             })
+            return JSONResponse(payload)
         # No-JS fallback: back to the same card, not the top of the page.
         for i, img in enumerate(faces.list_enrollment_images(lib.library)):
             if img["key"] == key:
@@ -1868,28 +2154,75 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 
     @app.post("/faces/person-details")
     def face_person_details(request: Request, person: str = Form(...),
+                            person_name: str = Form(""),
+                            minor: str = Form(""), minor_present: str = Form(""),
+                            merge: str = Form(""),
                             birth_year_month: str = Form(""),
                             adult_consent: str = Form("")):
-        """Per-person birth month / adult consent (photo training set panel).
+        """Family row save: optional rename + Minor tick + birth month/consent.
 
-        Applies to every selection of that person and autosaves from the
-        Family Details panel; JSON when requested (autosave), else redirect.
+        Renaming here rewrites every tagged photo for that person (and the
+        response carries fresh panel/dropdown HTML so the top updates in
+        place). ``minor_present`` distinguishes the Family form (Minor tick
+        authoritative) from legacy posts without the field (minor=None).
         """
         try:
+            target = person
+            if person_name.strip():
+                _norm = "not_us" if person == "unsure" else person
+                _cur_label = next(
+                    (p["label"] for p in faces.known_persons(lib.library)
+                     if p["person"] == _norm),
+                    next((e["label"] for e in faces.person_details(lib.library)
+                          if e["person"] == _norm),
+                         faces.PERSON_LABELS.get(_norm, _norm)))
+                _new_slug, _new_label = faces.named_person(person_name)
+                if _new_slug != _norm or _new_label != _cur_label:
+                    renamed = faces.rename_person(
+                        lib.library, target, person_name,
+                        merge=merge in ("1", "on", "true", "yes"))
+                    target = renamed["person"]
             entry = faces.update_person_birth_month(
-                lib.library, person,
+                lib.library, target,
                 birth_year_month=birth_year_month or None,
-                adult_consent=adult_consent in ("1", "on", "true", "yes"))
+                adult_consent=adult_consent in ("1", "on", "true", "yes"),
+                minor=(minor in ("1", "on", "true", "yes")
+                       if minor_present in ("1", "on", "true", "yes") else None))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         if "application/json" in request.headers.get("accept", ""):
-            return JSONResponse({
-                "person": entry["person"], "label": entry["label"],
-                "birth_year_month": entry["birth_year_month"],
-                "adult_consent": entry["adult_consent"],
-                "adult_from": entry["adult_from"],
-                "dropped": entry["dropped"],
-            })
+            payload = _family_payload(entry)
+            payload["photo_configs"] = _photo_configs_for_persons([person, target])
+            return JSONResponse(payload)
+        return RedirectResponse(url="/faces", status_code=303)
+
+    @app.post("/faces/person-add")
+    def face_person_add(request: Request, person_name: str = Form("")):
+        """Add a family member (name optional; duplicates auto-number)."""
+        try:
+            entry = faces.add_person(lib.library, person_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if "application/json" in request.headers.get("accept", ""):
+            return JSONResponse(_family_payload(entry))
+        return RedirectResponse(url="/faces", status_code=303)
+
+    @app.post("/faces/person-remove")
+    def face_person_remove(request: Request, person: str = Form(...)):
+        """Remove a family member and untag all their photos."""
+        _clear_keys = []
+        try:
+            _clear_keys = [
+                k for k, s in faces.load_selections(lib.library).items()
+                if k.startswith("photos/") and isinstance(s, dict)
+                and s.get("person", "") in (person, "unsure" if person == "not_us" else "")]
+            faces.remove_person(lib.library, person)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if "application/json" in request.headers.get("accept", ""):
+            payload = _family_payload()
+            payload["photo_configs"] = {k: "" for k in _clear_keys}
+            return JSONResponse(payload)
         return RedirectResponse(url="/faces", status_code=303)
 
     @app.get("/faces/image/{key:path}")

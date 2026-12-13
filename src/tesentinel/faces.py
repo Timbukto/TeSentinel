@@ -12,10 +12,20 @@ embedding, the tag, and (for footage crops) the crop file. No template is
 ever built from a "Not like us" face; ``ENROLLABLE_PERSONS`` above is the
 structurally separate set a future matcher may build templates from.
 
-Privacy invariants: selections live only in the library folder
-(``face_enrollment/enrollment_selections.json``), never in the repo, and are
-never shared. This module stores no embeddings — that is a deliberate
-later step, gated on the spike validation in GUIDE §6.4.
+Privacy invariants: selections and the family roster live only in the
+library folder (``face_enrollment/enrollment_selections.json`` and
+``family_roster.json``), never in the repo, and are never shared. This
+module stores no embeddings — that is a deliberate later step, gated on
+the spike validation in GUIDE §6.4.
+
+The roster is deliberately minimum-info: a name per family member, plus
+at most a "minor" marker (and, only for minors who want automatic
+drop-off at 18, the derived ``adult_from`` month). Everyone else is
+simply a consenting adult family member — no birth data is ever asked
+for adults. Renaming a roster member rewrites only the ``person`` /
+``label`` strings on their selection rows; image files, crop names,
+survey artifacts and aggregate stats are untouched, and no templates
+exist yet to re-key.
 """
 from __future__ import annotations
 
@@ -140,6 +150,90 @@ def _write_selections(library: str | Path,
     tmp.replace(path)
 
 
+# --- Family roster (minimum info: name + minor marker only) -----------------
+_CONFIG_FIELDS = ("adult_from", "minor_at_enrollment", "minor",
+                  "consent_override_at")
+
+
+def roster_path(library: str | Path) -> Path:
+    return enrollment_dir(library) / "family_roster.json"
+
+
+def load_roster(library: str | Path) -> list[dict[str, Any]]:
+    """Family roster entries [{person, label, ...config}]; [] if absent."""
+    try:
+        data = json.loads(roster_path(library).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    persons = data.get("persons") if isinstance(data, dict) else data
+    if not isinstance(persons, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in persons:
+        if not isinstance(entry, dict):
+            continue
+        slug = entry.get("person")
+        if not isinstance(slug, str) or not slug or slug in seen \
+                or slug in TEST_ONLY_PERSONS:
+            continue
+        seen.add(slug)
+        out.append(entry)
+    return out
+
+
+def _write_roster(library: str | Path, persons: list[dict[str, Any]]) -> None:
+    """Atomically replace the roster file. Caller must hold _SAVE_LOCK."""
+    path = roster_path(library)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps({"persons": persons}, indent=1, sort_keys=True),
+                   encoding="utf-8")
+    tmp.replace(path)
+
+
+def _find_roster(persons: list[dict[str, Any]], slug: str) -> dict[str, Any] | None:
+    return next((p for p in persons if p.get("person") == slug), None)
+
+
+def _ensure_roster_locked(persons: list[dict[str, Any]], slug: str,
+                          label: str | None = None) -> tuple[dict[str, Any], bool]:
+    """Find or append a roster entry (caller holds _SAVE_LOCK)."""
+    found = _find_roster(persons, slug)
+    if found is not None:
+        return found, False
+    entry: dict[str, Any] = {
+        "person": slug,
+        "label": label or PERSON_LABELS.get(slug, slug),
+    }
+    persons.append(entry)
+    return entry, True
+
+
+def _config_from(cfg: Any) -> dict[str, Any]:
+    if not isinstance(cfg, dict):
+        return {}
+    return {f: cfg[f] for f in _CONFIG_FIELDS if f in cfg}
+
+
+def _merged_config(cfgs: Iterable[Any]) -> dict[str, Any]:
+    """First-present-wins merge of config fields across selections/entries."""
+    merged: dict[str, Any] = {}
+    for cfg in cfgs:
+        for field, value in _config_from(cfg).items():
+            merged.setdefault(field, value)
+    return merged
+
+
+def _apply_config_fields(cfg: dict[str, Any], config: dict[str, Any]) -> None:
+    """Set cfg's config fields exactly to `config` (absent field = removed)."""
+    for field in _CONFIG_FIELDS:
+        if field in config:
+            cfg[field] = config[field]
+        else:
+            cfg.pop(field, None)
+
+
 def save_selection(library: str | Path, key: str, person: str,
                    label: str | None = None,
                    birth_year_month: str | None = None,
@@ -163,6 +257,8 @@ def save_selection(library: str | Path, key: str, person: str,
     # clicks on different cards otherwise race and lose each other's tags.
     with _SAVE_LOCK:
         selections = load_selections(library)
+        roster = load_roster(library)
+        roster_by_slug = {p["person"]: p for p in roster}
         # Carry-over: re-tagging (e.g. preset Daughter -> named Ruby) without
         # explicit birth/consent values must not drop the linked config.
         # Inherit from this image's previous selection, else from any other
@@ -183,12 +279,17 @@ def save_selection(library: str | Path, key: str, person: str,
             _cands += [
                 selections[k] for k in sorted(selections)
                 if k != key and _normalised_person(selections[k]) == person]
+            # ...or only in the roster (a minor/adult marker set before any
+            # photo was tagged — minimum-info roster-only config).
+            if _old_person in roster_by_slug:
+                _cands.append(roster_by_slug[_old_person])
+            if person in roster_by_slug:
+                _cands.append(roster_by_slug[person])
             for _cand in _cands:
                 if isinstance(_cand, dict) and (
-                        _cand.get("adult_from") or _cand.get("consent_override_at")):
-                    inherited = {f: _cand[f] for f in (
-                        "adult_from", "minor_at_enrollment",
-                        "consent_override_at") if f in _cand}
+                        _cand.get("adult_from") or _cand.get("minor")
+                        or _cand.get("consent_override_at")):
+                    inherited = _config_from(_cand)
                     break
         if person:
             now = datetime.now(timezone.utc)
@@ -208,6 +309,8 @@ def save_selection(library: str | Path, key: str, person: str,
                 entry["adult_from"] = adult_from
                 entry["minor_at_enrollment"] = (
                     now.strftime("%Y-%m") < adult_from)
+                if entry["minor_at_enrollment"]:
+                    entry["minor"] = True
                 if adult_consent:
                     if now.strftime("%Y-%m") < adult_from:
                         raise ValueError(
@@ -223,9 +326,20 @@ def save_selection(library: str | Path, key: str, person: str,
                     timespec="seconds")
             elif inherited:
                 entry.update(inherited)
-            if label and label != PERSON_LABELS.get(person):
-                entry["label"] = label
+                _af = entry.get("adult_from")
+                if isinstance(_af, str) and now.strftime("%Y-%m") < _af \
+                        and not entry.get("consent_override_at"):
+                    entry.setdefault("minor", True)
+            # Display label: explicit > roster > preset default.
+            _label = label or (roster_by_slug.get(person) or {}).get("label")
+            if _label and _label != PERSON_LABELS.get(person):
+                entry["label"] = _label
             selections[key] = entry
+            if person not in TEST_ONLY_PERSONS:
+                _entry, _added = _ensure_roster_locked(
+                    roster, person, _label or entry.get("label"))
+                if _added:
+                    _write_roster(library, roster)
         else:
             selections.pop(key, None)
         _write_selections(library, selections)
@@ -282,17 +396,55 @@ def update_birth_month(library: str | Path, key: str,
         return sel
 
 
+def _entry_apply_config(entry: dict[str, Any], cfg: Any,
+                        now: Optional[datetime] = None) -> None:
+    """Fold one selection/roster config dict into a person_details entry."""
+    if not isinstance(cfg, dict):
+        return
+    af = cfg.get("adult_from")
+    if isinstance(af, str) and len(af) == 7 and af[:4].isdigit() \
+            and not entry["birth_year_month"]:
+        entry["birth_year_month"] = f"{int(af[:4]) - 18:04d}-{af[5:7]}"
+        entry["adult_from"] = af
+    if cfg.get("consent_override_at"):
+        entry["adult_consent"] = True
+    if cfg.get("minor"):
+        entry["minor"] = True
+        entry["_explicit_minor"] = True
+    elif cfg.get("minor_at_enrollment") and not cfg.get("consent_override_at"):
+        entry["minor"] = True
+    if _matured_without_override(cfg, now):
+        entry["dropped"] = True
+
+
 def person_details(library: str | Path,
                    now: Optional[datetime] = None) -> list[dict[str, Any]]:
-    """Per-person enrollment details for the Family Details panel.
+    """Per-person details for the Family panel.
 
-    Derived only from the *photo* training set (selections whose key starts
-    ``photos/``): birth month and adult consent are per-person settings,
-    shown once per person — never repeated on every footage-crop card.
-    A person whose ``adult_from`` month has arrived with no consent
-    override reports ``dropped=True`` so the panel can offer the override.
+    One entry per roster member (minimum info: name + minor marker), with
+    ``photo_count`` derived from the *photo* training set (selections whose
+    key starts ``photos/``). Birth month / adult consent remain per-person
+    settings shown once per person — never repeated on every card. A person
+    whose ``adult_from`` month has arrived with no consent override reports
+    ``dropped=True`` so the panel can offer the override. Roster members
+    with no tagged photos yet appear with ``photo_count == 0``.
     """
     by_person: dict[str, dict[str, Any]] = {}
+    roster = load_roster(library)
+    roster_order = {p["person"]: i for i, p in enumerate(roster)}
+    for entry in roster:
+        slug = entry["person"]
+        by_person[slug] = {
+            "person": slug,
+            "label": str(entry.get("label") or PERSON_LABELS.get(slug, slug)),
+            "photo_count": 0,
+            "birth_year_month": "",
+            "adult_from": "",
+            "adult_consent": False,
+            "minor": False,
+            "dropped": False,
+        }
+        _entry_apply_config(by_person[slug], entry, now)
     for key, sel in load_selections(library).items():
         if not key.startswith("photos/"):
             continue
@@ -306,33 +458,29 @@ def person_details(library: str | Path,
             "birth_year_month": "",
             "adult_from": "",
             "adult_consent": False,
+            "minor": False,
             "dropped": False,
         })
         entry["photo_count"] += 1
-        af = sel.get("adult_from") if isinstance(sel, dict) else None
-        if isinstance(af, str) and len(af) == 7 and af[:4].isdigit() \
-                and not entry["birth_year_month"]:
-            entry["birth_year_month"] = f"{int(af[:4]) - 18:04d}-{af[5:7]}"
-            entry["adult_from"] = af
-        if isinstance(sel, dict) and sel.get("consent_override_at"):
-            entry["adult_consent"] = True
-        if _matured_without_override(sel, now):
-            entry["dropped"] = True
-    order = {p: i for i, p in enumerate(
+        _entry_apply_config(entry, sel, now)
+    preset_order = {p: i for i, p in enumerate(
         ("you", "wife", "daughter", "son", "other"))}
-    return sorted(by_person.values(),
-                  key=lambda e: (order.get(e["person"], 99), e["label"]))
+    out = []
+    for entry in by_person.values():
+        explicit_minor = bool(entry.pop("_explicit_minor", False))
+        if entry["adult_consent"] and not entry["dropped"] and not explicit_minor:
+            entry["minor"] = False
+        out.append(entry)
+
+    def _sort_key(e: dict[str, Any]) -> tuple[int, int, str]:
+        if e["person"] in roster_order:
+            return (0, roster_order[e["person"]], e["label"])
+        return (1, preset_order.get(e["person"], 99), e["label"])
+
+    return sorted(out, key=_sort_key)
 
 
-def update_person_birth_month(library: str | Path, person: str,
-                              birth_year_month: str | None = None,
-                              adult_consent: bool = False) -> dict[str, Any]:
-    """Apply a birth-month / adult-consent setting to every selection of a person.
-
-    The setting is per-person (from the photo training set panel) but stored
-    on each of that person's selections so expiry/enrollable checks stay
-    per-selection. Returns the refreshed `person_details` entry for `person`.
-    """
+def _normalise_family_person(person: str) -> str:
     if person == "unsure":
         person = "not_us"
     if person in TEST_ONLY_PERSONS:
@@ -340,40 +488,249 @@ def update_person_birth_month(library: str | Path, person: str,
                          "enrollments only, never to 'Not like us' samples")
     if not person or (person not in PERSONS and not _SLUG_RE.match(person)):
         raise ValueError(f"unknown person: {person!r}")
+    return person
+
+
+def update_person_birth_month(library: str | Path, person: str,
+                              birth_year_month: str | None = None,
+                              adult_consent: bool = False,
+                              minor: Optional[bool] = None) -> dict[str, Any]:
+    """Apply a minor/adult + birth-month/consent setting to a whole person.
+
+    Minimum-info model: ``minor`` is the only classification stored (True =
+    a child/minor; absent/False = a consenting adult). ``birth_year_month``
+    is optional and only meaningful for minors who want automatic drop-off
+    at 18 — the exact day is never stored, only the derived ``adult_from``
+    month. Marking a minor as an adult requires ``adult_consent``
+    (the UI confirms it); it records that person's adult consent and keeps
+    any existing ``adult_from`` as history (consent prevents the drop).
+    With ``minor=None`` the legacy birth-month-only behaviour is preserved.
+    Applied to every selection of the person and mirrored onto their
+    roster entry (so roster-only members can be configured before tagging).
+    Returns the refreshed `person_details` entry.
+    """
+    person = _normalise_family_person(person)
     adult_from = _adult_from(birth_year_month) if birth_year_month else None
     with _SAVE_LOCK:
         selections = load_selections(library)
+        roster = load_roster(library)
         keys = [k for k, sel in selections.items()
                 if _normalised_person(sel) == person]
-        if not keys:
+        roster_entry = _find_roster(roster, person)
+        if not keys and roster_entry is None:
             raise ValueError(f"no selections for person {person!r}")
         now = datetime.now(timezone.utc)
-        if adult_consent and adult_from and now.strftime("%Y-%m") < adult_from:
+        current_month = now.strftime("%Y-%m")
+        if adult_consent and adult_from and current_month < adult_from:
             raise ValueError(
                 "adult consent override can only be recorded once "
                 "the person has reached the adult_from month")
+        if minor is True and adult_consent and not adult_from:
+            raise ValueError(
+                "adult consent override is for adults — untick Minor first")
+        cfgs = [selections[k] for k in keys] + ([roster_entry] if roster_entry else [])
+        was_minor = any(isinstance(c, dict)
+                        and (c.get("minor") or c.get("minor_at_enrollment"))
+                        for c in cfgs)
+        if minor is False and was_minor and adult_consent is False \
+                and not any(isinstance(c, dict) and c.get("consent_override_at")
+                            for c in cfgs) \
+                and not any(_matured_without_override(c, now) for c in cfgs):
+            raise ValueError(
+                "marking a minor as an adult needs the 18+ consent confirmation")
+
+        def _apply(cfg: dict[str, Any], *, stamp: bool) -> None:
+            if minor is True:
+                cfg["minor"] = True
+                if adult_from:
+                    cfg["adult_from"] = adult_from
+                    cfg["minor_at_enrollment"] = current_month < adult_from
+                else:
+                    cfg.pop("adult_from", None)
+                    cfg["minor_at_enrollment"] = True
+                if adult_consent:
+                    cfg.setdefault("consent_override_at",
+                                   now.isoformat(timespec="seconds"))
+                else:
+                    cfg.pop("consent_override_at", None)
+            elif minor is False:
+                cfg.pop("minor", None)
+                cfg["minor_at_enrollment"] = False
+                if adult_consent:
+                    cfg.setdefault("consent_override_at",
+                                   now.isoformat(timespec="seconds"))
+            else:  # legacy: birth month / consent only
+                if adult_from:
+                    cfg["adult_from"] = adult_from
+                    cfg["minor_at_enrollment"] = current_month < adult_from
+                    if cfg["minor_at_enrollment"]:
+                        cfg["minor"] = True
+                    else:
+                        cfg.pop("minor", None)
+                else:
+                    cfg.pop("adult_from", None)
+                    cfg.pop("minor_at_enrollment", None)
+                    cfg.pop("minor", None)
+                if adult_consent:
+                    cfg.setdefault("consent_override_at",
+                                   now.isoformat(timespec="seconds"))
+                else:
+                    cfg.pop("consent_override_at", None)
+            if stamp:
+                cfg["updated_at"] = now.isoformat(timespec="seconds")
+
         for key in keys:
-            sel = selections[key]
-            if adult_from:
-                sel["adult_from"] = adult_from
-                sel["minor_at_enrollment"] = now.strftime("%Y-%m") < adult_from
-                if adult_consent:
-                    sel.setdefault("consent_override_at",
-                                   now.isoformat(timespec="seconds"))
-                else:
-                    sel.pop("consent_override_at", None)
-            else:
-                sel.pop("adult_from", None)
-                sel.pop("minor_at_enrollment", None)
-                if adult_consent:
-                    sel.setdefault("consent_override_at",
-                                   now.isoformat(timespec="seconds"))
-                else:
-                    sel.pop("consent_override_at", None)
-            sel["updated_at"] = now.isoformat(timespec="seconds")
-            selections[key] = sel
+            _apply(selections[key], stamp=True)
+        if roster_entry is None:
+            _label = next((person_label(selections[k]) for k in keys),
+                          PERSON_LABELS.get(person, person))
+            roster_entry, _ = _ensure_roster_locked(roster, person, _label)
+        _apply(roster_entry, stamp=False)
         _write_selections(library, selections)
+        _write_roster(library, roster)
     return next(e for e in person_details(library) if e["person"] == person)
+
+
+def add_person(library: str | Path, name: str) -> dict[str, Any]:
+    """Add a family member (minimum info: a name is optional).
+
+    A blank name adds an unnamed slot (``family_member``); a name already
+    in use adds the next numbered slot (``daughter`` -> ``daughter_2``,
+    labelled "Daughter 2") instead of colliding — two daughters need no
+    real names stored to stay distinct. Returns the new person's entry.
+    """
+    if (name or "").strip():
+        slug, label = named_person(name)
+    else:
+        slug, label = "family_member", "Family member"
+    if slug in TEST_ONLY_PERSONS:
+        raise ValueError("'Not like us' is a tag, not a family member")
+    with _SAVE_LOCK:
+        roster = load_roster(library)
+        taken = {p["person"] for p in roster} | {
+            _normalised_person(sel) for sel in load_selections(library).values()}
+        base_slug, base_label, counter = slug, label, 1
+        while slug in taken:
+            counter += 1
+            suffix = f"_{counter}"
+            slug = base_slug[:40 - len(suffix)] + suffix
+            label = f"{base_label} {counter}"
+        entry, _ = _ensure_roster_locked(roster, slug, label)
+        _write_roster(library, roster)
+    return next(e for e in person_details(library) if e["person"] == entry["person"])
+
+
+def rename_person(library: str | Path, old_person: str, new_name: str,
+                  merge: bool = False) -> dict[str, Any]:
+    """Rename a family member everywhere: roster + every selection row.
+
+    Only the ``person``/``label`` strings (and ``updated_at``) change on
+    selection rows — image files and crop names are untouched, and no
+    embeddings/templates are stored yet, so there is no detection data to
+    ruin. Birth/minor/consent config carries over. Renaming onto an
+    existing member would merge two people, so it requires ``merge=True``
+    (the UI confirms); the target's config wins on a merge.
+    """
+    old_person = _normalise_family_person(old_person)
+    new_slug, new_label = named_person(new_name)
+    if new_slug in TEST_ONLY_PERSONS:
+        raise ValueError("'Not like us' is a tag, not a family member")
+    with _SAVE_LOCK:
+        selections = load_selections(library)
+        roster = load_roster(library)
+        old_roster = _find_roster(roster, old_person)
+        old_keys = [k for k, sel in selections.items()
+                    if _normalised_person(sel) == old_person]
+        if old_roster is None and not old_keys:
+            raise ValueError(f"unknown person: {old_person!r}")
+        new_roster = _find_roster(roster, new_slug)
+        target_keys = [k for k, sel in selections.items()
+                       if _normalised_person(sel) == new_slug]
+        if new_slug != old_person and (new_roster is not None or target_keys) \
+                and not merge:
+            raise ValueError(
+                f"{new_label} is already in the family — renaming would "
+                "merge two people; confirm the merge to continue")
+        source_cfg = _merged_config(
+            [selections[k] for k in old_keys] + ([old_roster] if old_roster else []))
+        target_cfg = _merged_config(
+            [selections[k] for k in target_keys] + ([new_roster] if new_roster else []))
+        effective = target_cfg or source_cfg
+        now = datetime.now(timezone.utc)
+        for key in old_keys:
+            sel = selections[key]
+            sel["person"] = new_slug
+            if new_label != PERSON_LABELS.get(new_slug):
+                sel["label"] = new_label
+            else:
+                sel.pop("label", None)
+            _apply_config_fields(sel, effective)
+            sel["updated_at"] = now.isoformat(timespec="seconds")
+        old_index = roster.index(old_roster) if old_roster is not None else None
+        if old_roster is not None:
+            roster.remove(old_roster)
+        if new_roster is not None and new_slug != old_person:
+            new_roster["label"] = new_label
+            _apply_config_fields(new_roster, effective)
+        elif new_slug == old_person and old_roster is not None:
+            old_roster["label"] = new_label
+            _apply_config_fields(old_roster, effective)
+            roster.insert(old_index, old_roster)
+        else:
+            entry = {"person": new_slug, "label": new_label}
+            _apply_config_fields(entry, effective)
+            if old_index is None:
+                roster.append(entry)
+            else:
+                roster.insert(old_index, entry)
+        _write_selections(library, selections)
+        _write_roster(library, roster)
+    return next(e for e in person_details(library) if e["person"] == new_slug)
+
+
+def remove_person(library: str | Path, person: str) -> list[str]:
+    """Remove a family member: untag all their selections, drop roster row."""
+    person = _normalise_family_person(person)
+    with _SAVE_LOCK:
+        selections = load_selections(library)
+        roster = load_roster(library)
+        keys = [k for k, sel in selections.items()
+                if _normalised_person(sel) == person]
+        roster_entry = _find_roster(roster, person)
+        if not keys and roster_entry is None:
+            raise ValueError(f"unknown person: {person!r}")
+        for key in keys:
+            selections.pop(key, None)
+        if roster_entry is not None:
+            roster.remove(roster_entry)
+        _write_selections(library, selections)
+        _write_roster(library, roster)
+    return keys
+
+
+def known_persons(library: str | Path) -> list[dict[str, str]]:
+    """Taggable family persons [{person, label}] for dropdowns.
+
+    Roster order first, then anyone appearing in selections (photos or
+    crops), preset order breaking ties. Excludes "Not like us".
+    """
+    labels: dict[str, str] = {}
+    for entry in load_roster(library):
+        labels[entry["person"]] = str(
+            entry.get("label") or PERSON_LABELS.get(entry["person"],
+                                                    entry["person"]))
+    roster_order = {slug: i for i, slug in enumerate(labels)}
+    for sel in load_selections(library).values():
+        person = _normalised_person(sel)
+        if person is None or person in TEST_ONLY_PERSONS or person in labels:
+            continue
+        labels[person] = person_label(sel) if isinstance(sel, dict) else person
+    preset_order = {p: i for i, p in enumerate(
+        ("you", "wife", "daughter", "son", "other"))}
+    return [{"person": slug, "label": labels[slug]} for slug in sorted(
+        labels,
+        key=lambda s: (0, roster_order[s], "")
+        if s in roster_order else (1, preset_order.get(s, 99), labels[s]))]
 
 
 def resolve_enrollment_image(library: str | Path, key: str) -> Path | None:

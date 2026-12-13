@@ -180,10 +180,12 @@ class TestWebUi(unittest.TestCase):
                         faces_page.index("Footage crops"))
         self.assertLess(faces_page.index("visa_you.jpg"),
                         faces_page.index("crop_one.jpg"))
-        # AJAX tagging must pass the submitter, or FormData drops the
-        # clicked button's person value and the tag would be cleared.
-        self.assertIn("new FormData(form, ev.submitter)", faces_page)
-        self.assertIn("data.set('person', ev.submitter.value)", faces_page)
+        # Cards now tag from a dropdown (autosaves on change); the old
+        # preset-button row and "Tag named" form are gone.
+        self.assertIn("const data=new FormData(form)", faces_page)
+        self.assertIn('.facecard select[name="person"]', faces_page)
+        self.assertNotIn("Tag named", faces_page)
+        self.assertIn("name optional", faces_page)
         self.assertIn("Tag Enrollment Faces", faces_page)
         self.client.post("/faces/tag",
                          data={"key": "spike_crops/crop_one.jpg", "person": "not_us"})
@@ -216,11 +218,14 @@ class TestWebUi(unittest.TestCase):
         self.assertEqual(sel["adult_from"], "2036-06")
         self.assertNotIn("birth_date", sel)
         self.assertEqual(faces.selection_counts(self.library)["daughter"], 1)
-        # Birth month/consent live once per person in Family Details (photo
-        # training set), never repeated per card; changes autosave.
+        # Configuration lives on enrollment photo cards only (never crops):
+        # exactly one form here (the tagged daughter photo); the top Family
+        # panel is a thumbnail index with no config inputs of its own.
         faces_page = self.client.get("/faces").text
-        self.assertIn("Family Details", faces_page)
+        self.assertIn("<h2>Family</h2>", faces_page)
+        self.assertIn('id="familyPanel"', faces_page)
         self.assertEqual(faces_page.count('class="person-details-form"'), 1)
+        self.assertIn("Minor (under 18)", faces_page)
         self.assertNotIn('class="birthmonth-form"', faces_page)
         self.assertNotIn("<fieldset style=", faces_page)  # no visual grouping box
         self.assertIn("person-details-form", faces_page)
@@ -252,6 +257,111 @@ class TestWebUi(unittest.TestCase):
         self.assertIn('href="/faces"', self.client.get("/").text)
         self.assertIn('class="nextbtn facelink" href="/faces"',
                       self.client.get("/").text)
+
+    def test_face_family_roster_minimal_flow(self):
+        from tesentinel import faces
+
+        photos = self.library / "face_enrollment" / "photos"
+        photos.mkdir(parents=True, exist_ok=True)
+        (photos / "r1.jpg").write_bytes(b"r1")
+        (photos / "r2.jpg").write_bytes(b"r2")
+
+        # Minimum-info roster: name optional, duplicates auto-numbered.
+        r = self.client.post("/faces/person-add",
+                             headers={"Accept": "application/json"},
+                             data={"person_name": ""})
+        self.assertEqual(r.status_code, 200)
+        slugs = [p["person"] for p in r.json()["persons"]]
+        self.assertIn("family_member", slugs)
+        r = self.client.post("/faces/person-add",
+                             headers={"Accept": "application/json"},
+                             data={"person_name": "Ruby"})
+        self.assertIn("ruby", [p["person"] for p in r.json()["persons"]])
+        r = self.client.post("/faces/person-add",
+                             headers={"Accept": "application/json"},
+                             data={"person_name": "Ruby"})
+        self.assertIn("ruby_2", [p["person"] for p in r.json()["persons"]])
+
+        # Tagging returns fresh panel HTML so the top updates in place.
+        r = self.client.post("/faces/tag", headers={"Accept": "application/json"},
+                             data={"key": "photos/r1.jpg", "person": "ruby"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('value="ruby"', r.json()["family_panel_html"])
+        self.assertEqual(r.json()["label"], "Ruby")
+
+        # Daughter (nameless preset) with birth month -> minor config.
+        self.client.post("/faces/tag", data={
+            "key": "photos/r2.jpg", "person": "daughter",
+            "birth_year_month": "2018-06"})
+
+        # Rename at the top (Daughter -> Hailey) updates the tagged photo,
+        # its label and config, and the returned panel/dropdown payload.
+        r = self.client.post("/faces/person-details",
+                             headers={"Accept": "application/json"},
+                             data={"person": "daughter",
+                                   "person_name": "Hailey",
+                                   "minor_present": "1", "minor": "1",
+                                   "birth_year_month": "2018-06"})
+        self.assertEqual(r.status_code, 200)
+        payload = r.json()
+        slugs = [p["person"] for p in payload["persons"]]
+        self.assertIn("hailey", slugs)
+        self.assertNotIn("daughter", slugs)
+        self.assertIn('value="hailey"', payload["family_panel_html"])
+        self.assertTrue(payload["minor"])
+        sel = faces.load_selections(self.library)["photos/r2.jpg"]
+        self.assertEqual(sel["person"], "hailey")
+        self.assertEqual(sel["label"], "Hailey")
+        self.assertEqual(sel["adult_from"], "2036-06")
+        self.assertIn('value="hailey" selected',
+                      self.client.get("/faces").text)
+        # Configuration sits on the enrollment photo (r2) itself...
+        self.assertIn('value="hailey"', r.json()["photo_configs"]["photos/r2.jpg"])
+        self.assertIn("Name (optional)",
+                      r.json()["photo_configs"]["photos/r2.jpg"])
+
+        # Renaming onto an existing member needs explicit merge confirmation.
+        r = self.client.post("/faces/person-details",
+                             headers={"Accept": "application/json"},
+                             data={"person": "hailey", "person_name": "Ruby",
+                                   "minor_present": "1", "minor": "1",
+                                   "birth_year_month": "2018-06"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/faces/person-details",
+                             headers={"Accept": "application/json"},
+                             data={"person": "hailey", "person_name": "Ruby",
+                                   "minor_present": "1", "minor": "1",
+                                   "merge": "1",
+                                   "birth_year_month": "2018-06"})
+        self.assertEqual(r.status_code, 200)
+        sel = faces.load_selections(self.library)["photos/r2.jpg"]
+        self.assertEqual(sel["person"], "ruby")
+
+        # Un-minoring needs the adult consent confirmation...
+        r = self.client.post("/faces/person-details",
+                             headers={"Accept": "application/json"},
+                             data={"person": "ruby", "minor_present": "1"})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/faces/person-details",
+                             headers={"Accept": "application/json"},
+                             data={"person": "ruby", "minor_present": "1",
+                                   "adult_consent": "1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.json()["minor"])
+        sel = faces.load_selections(self.library)["photos/r1.jpg"]
+        self.assertIn("consent_override_at", sel)
+        self.assertFalse(sel["minor_at_enrollment"])
+
+        # Remove untags everything and drops the roster row/panel entry.
+        r = self.client.post("/faces/person-remove",
+                             headers={"Accept": "application/json"},
+                             data={"person": "ruby"})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("ruby", [p["person"] for p in r.json()["persons"]])
+        selections = faces.load_selections(self.library)
+        self.assertNotIn("photos/r1.jpg", selections)
+        self.assertNotIn("photos/r2.jpg", selections)
+        self.assertNotIn('value="ruby"', self.client.get("/faces").text)
 
     def test_same_spot_signoff_and_queue_cluster(self):
         from PIL import Image

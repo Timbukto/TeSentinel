@@ -294,6 +294,101 @@ class TestNotLikeUsValidation(unittest.TestCase):
             faces.load_selections(self.library)["photos/d2.jpg"]["adult_from"],
             "2036-06")
 
+    def test_add_person_optional_name_and_numbered_duplicates(self):
+        self._photo("p1.jpg")
+        blank = faces.add_person(self.library, "")
+        self.assertEqual(blank["person"], "family_member")
+        self.assertEqual(blank["photo_count"], 0)
+        blank2 = faces.add_person(self.library, "  ")
+        self.assertEqual(blank2["person"], "family_member_2")
+        self.assertEqual(blank2["label"], "Family member 2")
+        faces.add_person(self.library, "Daughter")
+        dup = faces.add_person(self.library, "Daughter")
+        self.assertEqual(dup["person"], "daughter_2")
+        self.assertEqual(dup["label"], "Daughter 2")
+        # Minimum-info config before any photo: minor + birth month only.
+        faces.update_person_birth_month(
+            self.library, "family_member_2", birth_year_month="2018-06",
+            minor=True)
+        entry = next(e for e in faces.person_details(self.library)
+                     if e["person"] == "family_member_2")
+        self.assertTrue(entry["minor"])
+        self.assertEqual(entry["birth_year_month"], "2018-06")
+        # First tagged photo inherits the roster-only config.
+        faces.save_selection(self.library, "photos/p1.jpg", "family_member_2")
+        sel = faces.load_selections(self.library)["photos/p1.jpg"]
+        self.assertEqual(sel["label"], "Family member 2")
+        self.assertEqual(sel["adult_from"], "2036-06")
+        self.assertTrue(sel["minor"])
+
+    def test_rename_person_updates_all_selections_and_merge(self):
+        self._photo("d1.jpg")
+        self._photo("d2.jpg")
+        self._crop("dc.jpg")
+        faces.save_selection(self.library, "photos/d1.jpg", "daughter",
+                             birth_year_month="2018-06")
+        faces.save_selection(self.library, "photos/d2.jpg", "daughter")
+        faces.save_selection(self.library, "spike_crops/dc.jpg", "daughter")
+        renamed = faces.rename_person(self.library, "daughter", "Ruby")
+        self.assertEqual(renamed["person"], "ruby")
+        self.assertEqual(renamed["photo_count"], 2)
+        for key in ("photos/d1.jpg", "photos/d2.jpg", "spike_crops/dc.jpg"):
+            sel = faces.load_selections(self.library)[key]
+            self.assertEqual(sel["person"], "ruby")
+            self.assertEqual(sel["label"], "Ruby")
+            self.assertEqual(sel["adult_from"], "2036-06")
+        self.assertEqual(
+            [e["person"] for e in faces.person_details(self.library)],
+            ["ruby"])
+        # Collision without merge=[True] is refused; with it, target wins.
+        self._photo("h1.jpg")
+        faces.save_selection(self.library, "photos/h1.jpg", "hailey",
+                             label="Hailey", birth_year_month="2019-01")
+        with self.assertRaises(ValueError):
+            faces.rename_person(self.library, "ruby", "Hailey")
+        faces.rename_person(self.library, "ruby", "Hailey", merge=True)
+        sel = faces.load_selections(self.library)["photos/d1.jpg"]
+        self.assertEqual(sel["person"], "hailey")
+        self.assertEqual(sel["adult_from"], "2037-01")
+
+    def test_minor_flag_without_birth_and_adult_transition(self):
+        self._photo("kid.jpg")
+        faces.add_person(self.library, "Kid")
+        faces.save_selection(self.library, "photos/kid.jpg", "kid")
+        updated = faces.update_person_birth_month(
+            self.library, "kid", minor=True)
+        self.assertTrue(updated["minor"])
+        self.assertEqual(updated["birth_year_month"], "")
+        sel = faces.load_selections(self.library)["photos/kid.jpg"]
+        self.assertTrue(sel["minor"])
+        self.assertNotIn("adult_from", sel)
+        # Marking an adult requires the consent confirmation.
+        with self.assertRaises(ValueError):
+            faces.update_person_birth_month(self.library, "kid", minor=False)
+        updated = faces.update_person_birth_month(
+            self.library, "kid", minor=False, adult_consent=True)
+        self.assertFalse(updated["minor"])
+        self.assertTrue(updated["adult_consent"])
+        sel = faces.load_selections(self.library)["photos/kid.jpg"]
+        self.assertIn("consent_override_at", sel)
+        self.assertFalse(sel["minor_at_enrollment"])
+        self.assertNotIn("minor", sel)
+
+    def test_remove_person_untags_everything(self):
+        self._photo("a.jpg")
+        self._photo("b.jpg")
+        faces.save_selection(self.library, "photos/a.jpg", "ruby",
+                             label="Ruby")
+        faces.save_selection(self.library, "photos/b.jpg", "ruby",
+                             label="Ruby")
+        removed = faces.remove_person(self.library, "ruby")
+        self.assertEqual(sorted(removed), ["photos/a.jpg", "photos/b.jpg"])
+        self.assertEqual(faces.load_selections(self.library), {})
+        self.assertEqual(faces.person_details(self.library), [])
+        self.assertEqual(faces.known_persons(self.library), [])
+        with self.assertRaises(ValueError):
+            faces.remove_person(self.library, "ruby")
+
     def test_cosine_similarity(self):
         self.assertAlmostEqual(
             faces.cosine_similarity([1.0, 0.0], [1.0, 0.0]), 1.0)
