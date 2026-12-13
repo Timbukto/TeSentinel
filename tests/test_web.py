@@ -78,8 +78,18 @@ class TestWebUi(unittest.TestCase):
         self.assertIn("All angles", r.text)
         self.assertIn("data-focus-cam", r.text)
         self.assertNotIn('id="playAll"', r.text)
+        self.assertIn("/merged/front", r.text)
+        self.assertIn('id="replay"', r.text)
+        self.assertIn('id="rate"', r.text)
         self.assertIn('name="verdict"', r.text)
         self.assertIn("/contact/front", r.text)
+
+    def test_merged_endpoint_single_segment(self):
+        # One segment: merged endpoint serves that file directly (no ffmpeg).
+        r = self.client.get(f"/events/{self.event_id}/merged/front")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.content.startswith(b"fake-"))
+        self.assertEqual(self.client.get(f"/events/{self.event_id}/merged/nope").status_code, 404)
 
     def test_video_and_contact_serving(self):
         r = self.client.get(f"/files/{self.file_id}")

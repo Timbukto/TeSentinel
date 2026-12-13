@@ -11,6 +11,9 @@ from __future__ import annotations
 import html
 import json
 import mimetypes
+import shutil
+import subprocess
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -119,6 +122,7 @@ input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--ambe
 .moments{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
 .moments .mlabel{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 .moments button{font-size:12px;font-variant-numeric:tabular-nums;border-color:#7a5a1e;background:#2a2113}
+.controls.simple{position:static;margin-top:12px}
 .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
 table{border-collapse:collapse;width:100%;background:var(--panel)}
 td,th{border-bottom:1px solid var(--line);padding:8px 12px;font-size:13px;text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -163,8 +167,6 @@ const players = {};
 const focusWrap = document.getElementById('camwrap');
 document.querySelectorAll('video[data-cam]').forEach(el=>{
   players[el.dataset.cam] = el;
-  const cd = camData[el.dataset.cam];
-  el._seg = cd ? cd.segments[0] : null;
 });
 const allVids = Object.values(players);
 let wantPlaying = false;
@@ -173,63 +175,25 @@ function visibleVids(){
   const a = document.querySelector('.campanel.active video[data-cam]');
   return a ? [a] : allVids;
 }
-function segAt(cam, t){
-  const segs = camData[cam].segments;
-  let chosen = segs[0];
-  for(const s of segs){ if(s.offset <= t + 0.01) chosen = s; }
-  return chosen;
-}
-function globalT(cam){
-  const el = players[cam];
-  return (el && el._seg ? el._seg.offset : 0) + (el ? (el.currentTime || 0) : 0);
-}
-function markSegButtons(cam, seg){
+function markSegButtons(cam, t){
+  const segs = camData[cam] ? camData[cam].segments : [];
+  let activeOffset = null;
+  for(const s of segs){ if(s.offset <= t) activeOffset = s.offset; }
   document.querySelectorAll('.segbar [data-seg][data-cam="'+cam+'"]').forEach(b=>{
-    b.classList.toggle('active', parseFloat(b.dataset.offset) === seg.offset);
-  });
-}
-function loadSeg(cam, seg, localT, play){
-  const el = players[cam];
-  if(!el || !seg) return;
-  markSegButtons(cam, seg);
-  if(el._seg && el._seg.file_id === seg.file_id){
-    if(localT != null && Math.abs(el.currentTime - localT) > 0.35){ try{ el.currentTime = localT; }catch(e){} }
-    if(play && el.paused) el.play().catch(()=>{});
-    return;
-  }
-  el._seg = seg;
-  el.dataset.fileId = seg.file_id;
-  el._loading = true;
-  el.src = seg.url;
-  el.addEventListener('loadedmetadata', function h(){
-    el.removeEventListener('loadedmetadata', h);
-    el._loading = false;
-    if(localT != null){ try{ el.currentTime = localT; }catch(e){} }
-    if(play && wantPlaying) el.play().catch(()=>{});
+    b.classList.toggle('active', parseFloat(b.dataset.offset) === activeOffset);
   });
 }
 function syncTo(t, play){
-  const vis = new Set(visibleVids().map(x=>x.dataset.cam));
-  Object.keys(players).forEach(cam=>{
-    if(!vis.has(cam)) return;
-    const seg = segAt(cam, t);
-    loadSeg(cam, seg, Math.max(0, t - seg.offset), !!play);
+  visibleVids().forEach(el=>{
+    try{ el.currentTime = t; }catch(e){}
+    markSegButtons(el.dataset.cam, t);
+    if(play) el.play().catch(()=>{});
   });
 }
 allVids.forEach(v=>{
-  const cam = v.dataset.cam;
   v.addEventListener('play', ()=>{ wantPlaying = true; });
   v.addEventListener('pause', ()=>{ if(!v.ended) wantPlaying = false; });
-  v.addEventListener('loadedmetadata', ()=>{ v._loading = false; });
-  v.addEventListener('ended', ()=>{
-    const segs = camData[cam].segments;
-    const i = segs.indexOf(v._seg);
-    if(i < 0 || i >= segs.length - 1) return;
-    if(focusWrap && focusWrap.classList.contains('allcams'))
-      loadSeg(cam, segs[i+1], 0, wantPlaying);
-    else
-      syncTo(segs[i+1].offset, wantPlaying);
-  });
+  v.addEventListener('timeupdate', ()=>markSegButtons(v.dataset.cam, v.currentTime || 0));
 });
 document.querySelectorAll('[data-seg]').forEach(btn=>{
   btn.addEventListener('click', ()=>{
@@ -237,11 +201,21 @@ document.querySelectorAll('[data-seg]').forEach(btn=>{
     syncTo(parseFloat(btn.dataset.offset), true);
   });
 });
+const replayBtn = document.getElementById('replay');
+if(replayBtn) replayBtn.addEventListener('click', ()=>{
+  wantPlaying = true;
+  syncTo(0, true);
+});
+const rateSel = document.getElementById('rate');
+if(rateSel) rateSel.addEventListener('change', e=>{
+  const r = parseFloat(e.target.value);
+  allVids.forEach(x=>{ x.playbackRate = r; });
+});
 const focusTabs = Array.from(document.querySelectorAll('[data-focus-cam]'));
 const showAllBtn = document.getElementById('showAll');
 function setFocus(cam){
   const cur = document.querySelector('.campanel.active video[data-cam]');
-  const t = cur ? globalT(cur.dataset.cam) : 0;
+  const t = cur ? (cur.currentTime || 0) : 0;
   const wasPlaying = wantPlaying;
   document.querySelectorAll('.campanel').forEach(p=>p.classList.toggle('active', p.dataset.camPanel===cam));
   focusTabs.forEach(b=>{
@@ -262,7 +236,7 @@ if(showAllBtn && focusWrap) showAllBtn.addEventListener('click', ()=>{
   showAllBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
   if(on){
     const cur = document.querySelector('.campanel.active video[data-cam]');
-    syncTo(cur ? globalT(cur.dataset.cam) : 0, wantPlaying);
+    syncTo(cur ? (cur.currentTime || 0) : 0, wantPlaying);
   }
 });
 
@@ -341,6 +315,59 @@ def _is_static_event(metrics: Any) -> bool:
         float(c.get("max_pct_changed") or 0) < 15 and float(c.get("peak_diff") or 0) < 4
         for c in cams.values()
     )
+
+
+_MERGE_LOCK = threading.Lock()
+
+
+def _ffmpeg_exe() -> Optional[str]:
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return shutil.which("ffmpeg")
+
+
+def _merged_path(library: Path, event_id: int, camera: str,
+                 seg_files: list[Path]) -> Path:
+    """One continuous MP4 per camera: stream-copy concat of its 1-minute
+    segments (no re-encode), cached under analysis/event-<id>/merged/."""
+    if len(seg_files) == 1:
+        return seg_files[0]
+    out = library / "analysis" / f"event-{event_id}" / "merged" / f"{camera}.mp4"
+    if out.is_file() and out.stat().st_size > 0:
+        return out
+    exe = _ffmpeg_exe()
+    if not exe:
+        raise RuntimeError(
+            "ffmpeg not available for merging segments; "
+            "install the web extra: pip install -e '.[web]'")
+    with _MERGE_LOCK:
+        if out.is_file() and out.stat().st_size > 0:
+            return out
+        out.parent.mkdir(parents=True, exist_ok=True)
+        list_path = out.with_name(f"{camera}.concat.txt")
+        tmp = out.with_name(f"{camera}.part.mp4")
+        try:
+            list_path.write_text(
+                "".join(f"file '{p.as_posix().replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'\n"
+                        for p in seg_files),
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [exe, "-y", "-f", "concat", "-safe", "0", "-i", str(list_path),
+                 "-c", "copy", str(tmp)],
+                capture_output=True, text=True, timeout=600,
+            )
+            if result.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+                tmp.unlink(missing_ok=True)
+                raise RuntimeError(
+                    f"ffmpeg segment merge failed: {(result.stderr or '')[-300:]}")
+            tmp.replace(out)
+        finally:
+            list_path.unlink(missing_ok=True)
+    return out
 
 
 def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str, Any]]:
@@ -662,7 +689,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       <span class="sub">{len(cam_files)} segment(s) · {total:.0f}s timeline</span></div>
   </div>
   <video controls muted playsinline preload="metadata" data-cam="{html.escape(cam)}"
-         data-file-id="{first['id']}" src="/files/{first['id']}"></video>
+         data-file-id="{first['id']}" src="/events/{event_id}/merged/{quote(cam)}"></video>
   <div class="segbar">{seg_buttons}</div>
   {moments_html}
 </section>""")
@@ -725,8 +752,15 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       <button id="showAll" type="button" aria-pressed="false">All angles</button>
     </div>
     <div id="camwrap" class="focuswrap">{''.join(videos) if videos else '<p>No video files recorded for this event.</p>'}</div>
-    <p class="hint">One angle at a time, full width. Use the player's own controls to play/seek
-    within a minute, the time buttons to jump between minutes, and Moments to jump straight to the action.
+    <div class="controls simple">
+      <button id="replay" type="button">↺ Replay from start</button>
+      <label>Speed <select id="rate">
+        <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+        <option value="1.5">1.5×</option><option value="2">2×</option>
+        <option value="3">3×</option><option value="4">4×</option></select></label>
+    </div>
+    <p class="hint">One angle at a time, full width — the timeline is the whole event for this angle,
+    merged from its one-minute segments. Time buttons jump between minutes, Moments jump to the action.
     All angles shows every view at once.</p>
   </div>
   <aside class="sidecol">
@@ -775,6 +809,26 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             raise HTTPException(status_code=404, detail="video file missing on disk")
         media_type = mimetypes.guess_type(path.name)[0] or "video/mp4"
         return FileResponse(path, media_type=media_type, filename=path.name)
+
+    @app.get("/events/{event_id}/merged/{camera}")
+    def serve_merged(event_id: int, camera: str):
+        event = lib.load_one(event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="event not found")
+        cam_files = sorted(
+            (f for f in event["files"] if f["camera"] == camera),
+            key=lambda f: f["filename"],
+        )
+        if not cam_files:
+            raise HTTPException(status_code=404, detail="camera not found for event")
+        paths = [Path(f["library_path"] or f["source_path"] or "") for f in cam_files]
+        if any(not p.is_file() for p in paths):
+            raise HTTPException(status_code=404, detail="video file missing on disk")
+        try:
+            path = _merged_path(lib.library, event_id, camera, paths)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return FileResponse(path, media_type="video/mp4", filename=path.name)
 
     @app.get("/events/{event_id}/contact/{camera}")
     def serve_contact(event_id: int, camera: str):
