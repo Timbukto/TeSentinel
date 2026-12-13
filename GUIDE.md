@@ -18,6 +18,33 @@ machine; the web UI binds to `127.0.0.1` only.
 
 ---
 
+## Why not just use Tesla's viewer?
+
+Tesla's in-car/app viewer starts you at the **trigger moment** — the instant
+a sensor crossed its threshold. That is almost always the boring part: a
+person entering the edge of frame. The moments that actually matter (someone
+lingering at your wing, a cyclist studying your car, an animal at the
+bumper, a door swinging in) usually happen minutes before or after the
+trigger, in one specific angle, and the native viewer makes you hunt for
+them by scrubbing six angles at 1×.
+
+|  | Tesla in-car / app viewer | Tesla Sentry AI |
+|---|---|---|
+| Starting point | Trigger timestamp, one event at a time | Ranked queue across all events, best frame first |
+| Finding action | Manual scrubbing, all angles | Automatic per-camera moments scan (motion peaks, close/dwelling people) with jump buttons |
+| Playback | Native player per clip | Merged continuous timeline per angle, 1×/2×/4×, segment + moment jumps |
+| Encrypted clips (2026.20+) | Web viewer, one file at a time | Batch decrypt locally, then browse the whole library |
+| Judgement | None — you watch everything or nothing | Interest × concern labels per event (optionally per angle) that calibrate future ranking |
+| Retention | Car deletes oldest when the stick fills | Keep only super-interesting / genuine-concern / guidance-exemplar footage; routine events go to a restorable 30-day trash |
+| Where | In the car / phone (some features need Premium Connectivity) | Your computer, big screen, offline, forever |
+
+They're complementary: keep Tesla alerts/live view for immediacy, and use
+this for the weekly download-and-triage job the native viewer was never
+built for — including the classic mystery-scratch hunt, where the culprit
+moment is buried in an otherwise boring bundle.
+
+---
+
 ## 1. Prerequisites
 
 - A Tesla with Dashcam/Sentry recording to a USB drive (`TeslaCam` folder)

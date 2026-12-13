@@ -28,6 +28,9 @@ parts:
 - **Local and private:** thumbstick is read-only, the web UI binds to
   localhost only, and tokens/clips/DBs are gitignored by design.
 
+Tesla's viewer jumps to the trigger moment — usually the least interesting
+part. This scans every angle and minute to find the moments around it.
+
 **New to the tool? Follow the [User Guide](GUIDE.md)** — decrypt, analyse,
 review, label and retention, step by step.
 
