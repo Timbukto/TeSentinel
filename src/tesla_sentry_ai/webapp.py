@@ -486,7 +486,9 @@ def _guidance_patterns(e: dict[str, Any]) -> set[str]:
     if "definite_ding" in tags:
         patterns.add("definite_ding")
     notes = " ".join((fb.get("note") or "").lower() for fb in (e.get("feedback") or []))
-    if "owner" in notes and e.get("latest_concern") in ("medium", "high"):
+    owner_markers = ("owner", "myself", "it is me", "this is me", "facial",
+                     "washing my", "cleaning my", "wash my")
+    if any(m in notes for m in owner_markers) and e.get("latest_concern") in ("medium", "high"):
         patterns.add("owner_activity")
     return patterns
 

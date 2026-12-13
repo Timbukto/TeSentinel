@@ -374,6 +374,10 @@ class TestWebUi(unittest.TestCase):
         routine_owner = ev("boring", "review", concern="none")
         routine_owner["feedback"] = [{"tag": None, "note": "owner washing car"}]
         self.assertNotIn("owner_activity", _guidance_patterns(routine_owner))
+        me_ev = ev("interesting", "review", concern="high")
+        me_ev["feedback"] = [{"tag": None,
+                              "note": "This is safe because it is me, if it was a stranger it would be huge concern"}]
+        self.assertIn("owner_activity", _guidance_patterns(me_ev))
         # Guidance exemplars are bulk-protected until their pattern is
         # redundant (>=3 labelled examples of each pattern they carry);
         # unrelated routine labels do not retire them.
