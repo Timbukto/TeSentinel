@@ -358,13 +358,22 @@ class TestWebUi(unittest.TestCase):
         # Guidance exemplars: disagreement cases and novel subjects.
         self.assertTrue(_is_guidance_exemplar(ev("somewhat_interesting", "likely_boring")))
         self.assertTrue(_is_guidance_exemplar(ev("boring", "review")))
-        self.assertTrue(_is_guidance_exemplar(ev("interesting", "review", {"dog": 3})))
+        self.assertTrue(_is_guidance_exemplar(ev("interesting", "review", {"dog": 12})))
+        self.assertFalse(_is_guidance_exemplar(ev("interesting", "review", {"dog": 4})))
         self.assertFalse(_is_guidance_exemplar(ev("somewhat_interesting", "review")))
         self.assertFalse(_is_guidance_exemplar(ev("boring", "likely_boring", {"dog": 1})))
         self.assertFalse(_is_guidance_exemplar(ev(None, "review", {"cat": 2})))
-        reasons = _guidance_reasons(ev("somewhat_interesting", "likely_boring", {"dog": 4}))
+        reasons = _guidance_reasons(ev("somewhat_interesting", "likely_boring", {"dog": 12}))
         self.assertEqual(len(reasons), 2)
-        self.assertIn("dog×4", reasons[1])
+        self.assertIn("dog×12", reasons[1])
+
+        owner_ev = ev("boring", "review", concern="medium")
+        owner_ev["feedback"] = [{"tag": None, "note": "owner washing car"}]
+        self.assertIn("owner_activity", _guidance_patterns(owner_ev))
+        self.assertTrue(_is_guidance_exemplar(owner_ev))
+        routine_owner = ev("boring", "review", concern="none")
+        routine_owner["feedback"] = [{"tag": None, "note": "owner washing car"}]
+        self.assertNotIn("owner_activity", _guidance_patterns(routine_owner))
         # Guidance exemplars are bulk-protected until their pattern is
         # redundant (>=3 labelled examples of each pattern they carry);
         # unrelated routine labels do not retire them.

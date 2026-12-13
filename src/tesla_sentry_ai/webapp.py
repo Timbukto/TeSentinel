@@ -475,9 +475,9 @@ def _guidance_patterns(e: dict[str, Any]) -> set[str]:
     if verdict == "boring" and e.get("tier") == "review":
         patterns.add("disagreement")
     counts = ((e.get("metrics") or {}).get("detector") or {}).get("counts_by_label") or {}
-    if verdict in ("somewhat_interesting", "interesting", "very_interesting") and any(
-            int(counts.get(k) or 0) > 0
-            for k in ("dog", "cat", "bicycle", "motorcycle", "bird")):
+    novel_total = sum(int(counts.get(k) or 0)
+                      for k in ("dog", "cat", "bicycle", "motorcycle", "bird"))
+    if verdict in ("somewhat_interesting", "interesting", "very_interesting") and novel_total >= 10:
         patterns.add("novel")
     tags = set(e.get("tags") or [])
     tags |= {fb.get("tag") for fb in (e.get("feedback") or []) if fb.get("tag")}
@@ -485,6 +485,9 @@ def _guidance_patterns(e: dict[str, Any]) -> set[str]:
         patterns.add("possible_ding")
     if "definite_ding" in tags:
         patterns.add("definite_ding")
+    notes = " ".join((fb.get("note") or "").lower() for fb in (e.get("feedback") or []))
+    if "owner" in notes and e.get("latest_concern") in ("medium", "high"):
+        patterns.add("owner_activity")
     return patterns
 
 
@@ -508,6 +511,9 @@ def _guidance_reasons(e: dict[str, Any]) -> list[str]:
         reasons.append("possible door ding — angle cannot confirm or deny contact")
     if "definite_ding" in patterns:
         reasons.append("confirmed door contact visible in footage")
+    if "owner_activity" in patterns:
+        reasons.append("owner activity (washing/loading) judged as-if-stranger "
+                       "— keep as exemplar until owner-context handling exists")
     return reasons
 
 
