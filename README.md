@@ -222,7 +222,10 @@ library database:
   not mean threatening. Labels may be tagged to a specific camera
   angle (or the whole event); the event-level verdict aggregates to
   the highest interest/concern across its labels, so a cat in one
-  angle isn't erased by a boring label on another. Stored in the DB
+  angle isn't erased by a boring label on another. Per-camera labels
+  are exception reports (false alarm in that angle, or a subject only
+  that angle shows), not exhaustive angle grading — bulk removal
+  additionally requires a whole-event judgement. Stored in the DB
   (same data as the CLI `feedback` command, `--concern`/`--camera`)
 - Removal: "Remove footage (keep my label)" moves the library copy to
   `trash/` (30-day restorable window; `restore-event` reverses,

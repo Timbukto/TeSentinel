@@ -226,8 +226,9 @@ class TestWebUi(unittest.TestCase):
         self.assertFalse(_is_reanalysed({"metrics": {"series": {}}}))
         self.assertFalse(_is_reanalysed({"metrics": {}}))
 
-        def ev(verdict, tier, counts=None, concern="none"):
-            return {"latest_feedback": verdict, "latest_concern": concern, "tier": tier,
+        def ev(verdict, tier, counts=None, concern="none", whole=True):
+            return {"latest_feedback": verdict, "latest_concern": concern,
+                    "has_whole_event_feedback": whole, "tier": tier,
                     "metrics": {"detector": {"counts_by_label": counts or {}}}}
 
         # Guidance exemplars: disagreement cases and novel subjects.
@@ -251,6 +252,8 @@ class TestWebUi(unittest.TestCase):
                      ev("boring", "review"),
                      ev("interesting", "likely_boring")]
         self.assertTrue(_bulk_eligible(exemplar, labelled))
+        # A lone per-camera label is never a whole-event judgement.
+        self.assertFalse(_bulk_eligible(ev("boring", "likely_boring", whole=False), labelled))
         self.assertFalse(_bulk_eligible(ev("very_interesting", "review"), labelled))
         self.assertFalse(_bulk_eligible(ev("boring", "review", concern="high"), labelled))
 

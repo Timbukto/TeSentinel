@@ -477,6 +477,10 @@ def _bulk_eligible(e: dict[str, Any], labelled_events: list[dict[str, Any]]) -> 
     Routine labels alone never retire an exemplar from a novel pattern."""
     if not e.get("latest_feedback"):
         return False
+    if not e.get("has_whole_event_feedback"):
+        # Per-camera labels are exception reports (false alarm / angle-only
+        # subject), not a whole-event judgement — never bulk-remove on those alone.
+        return False
     if e["latest_feedback"] == "very_interesting":
         return False
     if e.get("latest_concern") not in ("none", "low"):
@@ -687,6 +691,7 @@ class Library:
             "feedback": feedback,
             "latest_feedback": _agg_verdict,
             "latest_concern": _agg_concern,
+            "has_whole_event_feedback": any(not fb.get("camera") for fb in feedback),
             "removed_at": row["removed_at"] if "removed_at" in row.keys() else None,
             "contact_sheets": metrics.get("contact_sheets") or {},
         }
@@ -739,6 +744,7 @@ def _public_event(e: dict[str, Any]) -> dict[str, Any]:
         "reasons": e["reasons"],
         "latest_feedback": e["latest_feedback"],
         "latest_concern": e.get("latest_concern"),
+        "has_whole_event_feedback": bool(e.get("has_whole_event_feedback")),
         "removed_at": e.get("removed_at"),
         "videos": [
             {
@@ -1137,7 +1143,9 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
       <p class="hint">Interest and concern are separate judgements. Boring = expected at this spot
       (routine foot traffic counts as boring even with people in frame). Interesting = something new
       (animal, cyclist attending the car, unusual action) — interesting does not mean threatening.
-      Use Concern for vandalism/damage risk only.</p>
+      Use Concern for vandalism/damage risk only. Leave Camera on Whole event normally — pick an
+      angle only to flag a false alarm there or a subject only that angle shows. You never need to
+      grade every angle.</p>
       <form class="feedbackform" method="post" action="/events/{event_id}/feedback">
         <label>Camera <select name="camera">
           <option value="" selected>Whole event</option>
