@@ -25,6 +25,8 @@ models/*.engine
 *.sqlite
 *.sqlite3
 *.db-journal
+*.db-wal
+*.db-shm
 *.mp4
 *.mov
 *.mkv

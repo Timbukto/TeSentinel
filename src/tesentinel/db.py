@@ -81,7 +81,18 @@ def connect(db_path: str | Path) -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 5000")
+    # The web UI shares this DB with the analysis pipeline: WAL lets
+    # readers (queue/healthz) proceed while a worker holds a write
+    # transaction, and the longer busy timeout lets short writer
+    # transactions clear instead of erroring requests with
+    # "database is locked". journal_mode is persistent per DB file;
+    # the pragma is a no-op once switched (and best-effort until a
+    # lock-free moment lets it stick).
+    conn.execute("PRAGMA busy_timeout = 30000")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+    except sqlite3.OperationalError:
+        pass
     try:
         yield conn
         conn.commit()

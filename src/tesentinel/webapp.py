@@ -1505,6 +1505,16 @@ class Library:
     def __init__(self, library: str | Path, db_path: str | Path | None = None):
         self.library = Path(library).expanduser().resolve()
         self.db_path = Path(db_path) if db_path else db.default_db_path(self.library)
+        self._inited = False
+
+    def _ensure_inited(self, conn) -> None:
+        # Schema init carries write intent; running it on every request
+        # made the read-only queue/healthz collide with analysis-pipeline
+        # writer transactions ("database is locked"). Once per Library
+        # instance is enough (CLI paths init on their own connections).
+        if not self._inited:
+            db.init_db(conn)
+            self._inited = True
 
     def _event_dict(self, conn, row) -> dict[str, Any]:
         files = [dict(f) for f in db.get_files(conn, int(row["id"]))]
@@ -1551,7 +1561,7 @@ class Library:
     def load_all(self) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
         with db.connect(self.db_path) as conn:
-            db.init_db(conn)
+            self._ensure_inited(conn)
             for row in db.list_events(conn):
                 events.append(self._event_dict(conn, row))
         events.sort(key=lambda e: (TIER_ORDER.get(e["tier"], 3), -(e["score"] or 0), e["id"]))
@@ -1559,7 +1569,7 @@ class Library:
 
     def load_one(self, event_id: int) -> Optional[dict[str, Any]]:
         with db.connect(self.db_path) as conn:
-            db.init_db(conn)
+            self._ensure_inited(conn)
             row = conn.execute(
                 "SELECT e.*, a.score, a.tier, a.reasons_json, a.metrics_json,"
                 " a.vlm_json, a.status AS analysis_status, a.error AS analysis_error"
@@ -1570,7 +1580,7 @@ class Library:
 
     def get_file(self, file_id: int) -> Optional[dict[str, Any]]:
         with db.connect(self.db_path) as conn:
-            db.init_db(conn)
+            self._ensure_inited(conn)
             row = conn.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
             return dict(row) if row else None
 
@@ -1578,7 +1588,7 @@ class Library:
                      concern: str | None = None, camera: str | None = None,
                      tag: str | None = None) -> bool:
         with db.connect(self.db_path) as conn:
-            db.init_db(conn)
+            self._ensure_inited(conn)
             exists = conn.execute("SELECT 1 FROM events WHERE id = ?", (event_id,)).fetchone()
             if not exists:
                 return False
@@ -1629,7 +1639,15 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
 
     @app.get("/healthz")
     def healthz():
-        return {"ok": True, "version": __version__, "events": len(lib.load_all())}
+        # Lightweight count only: load_all() parses every event, which
+        # under analysis-pipeline load turned health checks into the
+        # slowest query on the server.
+        with db.connect(lib.db_path) as conn:
+            lib._ensure_inited(conn)
+            n = conn.execute(
+                "SELECT COUNT(*) FROM events WHERE removed_at IS NULL"
+            ).fetchone()[0]
+        return {"ok": True, "version": __version__, "events": n}
 
     @app.get("/api/events")
     def api_events():

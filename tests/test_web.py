@@ -63,6 +63,14 @@ class TestWebUi(unittest.TestCase):
         r = self.client.get("/healthz")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["events"], 1)
+        # Shared with the analysis pipeline: WAL + a generous busy
+        # timeout keep web reads from erroring with "database is locked"
+        # while workers hold write transactions.
+        with db.connect(db.default_db_path(self.library)) as conn:
+            self.assertEqual(
+                conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            self.assertGreaterEqual(
+                conn.execute("PRAGMA busy_timeout").fetchone()[0], 30000)
         queue = self.client.get("/").text
         # Sticky filter toolbar is opaque: cards scroll cleanly beneath
         # it instead of ghosting through a translucent background.
