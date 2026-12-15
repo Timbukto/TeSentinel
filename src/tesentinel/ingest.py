@@ -6,7 +6,9 @@ Safety invariants:
   ``mode="reference"`` stores source paths without copying (tests/useful for
   processing straight off an SSD).
 - Re-running is idempotent: events are fingerprinted by name + file
-  names/sizes/mtimes and skipped if already known.
+  names/sizes (never mtimes — decrypted staging rewrites those every
+  batch) and skipped if already known, including legacy rows matched
+  by name + (filename, size) signature.
 """
 from __future__ import annotations
 
@@ -138,11 +140,15 @@ def discover_events(source: str | Path) -> list[EventSource]:
 
 
 def fingerprint(event: EventSource) -> str:
+    # Name + per-file sizes only. mtimes must NOT be part of the identity:
+    # decrypted staging files get a fresh mtime on every decrypt batch,
+    # so the same events re-ingested after a re-decrypt used to slip
+    # past dedupe and duplicate the whole library.
     h = hashlib.sha256()
     h.update(event.dir.name.encode("utf-8", "ignore"))
     for f in event.files:
         st = f.stat()
-        h.update(f"|{f.name}:{st.st_size}:{int(st.st_mtime)}".encode("utf-8", "ignore"))
+        h.update(f"|{f.name}:{st.st_size}".encode("utf-8", "ignore"))
     return h.hexdigest()
 
 
@@ -177,7 +183,10 @@ def ingest(
         db.init_db(conn)
         for ev in discovered:
             fp = fingerprint(ev)
-            if db.event_exists(conn, fp):
+            # Legacy rows may carry fingerprints from the old mtime-based
+            # formula; match those by name + (filename, size) signature.
+            sig = [(f.name, f.stat().st_size) for f in ev.files]
+            if db.event_exists(conn, fp) or db.find_event_by_signature(conn, ev.dir.name, sig):
                 stats["events_skipped"] += 1
                 continue
 

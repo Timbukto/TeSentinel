@@ -60,6 +60,30 @@ class TestIngest(unittest.TestCase):
         self.assertEqual(stats2["events_skipped"], 2)
         self.assertEqual(stats2["files_copied"], 0)
 
+    def test_reingest_after_mtime_touch_and_legacy_fingerprint_skips(self):
+        # Regression: fingerprints used to include file mtimes, and
+        # decrypted staging rewrites mtimes on every batch — so the
+        # same events re-ingested after a re-decrypt duplicated the
+        # whole library instead of deduping.
+        import os
+
+        stats = ingest(self.source, self.library, mode="copy")
+        self.assertEqual(stats["events_new"], 2)
+        # Simulate a legacy row (old mtime-based fingerprint) + a fresh
+        # decrypt batch (all source mtimes rewritten).
+        with db.connect(db.default_db_path(self.library)) as conn:
+            conn.execute("UPDATE events SET fingerprint = 'legacy-' || fingerprint")
+        for p in self.source.rglob("*.mp4"):
+            os.utime(p, (1_900_000_000, 1_900_000_000))
+        stats2 = ingest(self.source, self.library, mode="copy")
+        self.assertEqual(stats2["events_new"], 0)
+        self.assertEqual(stats2["events_skipped"], 2)
+        self.assertEqual(stats2["files_copied"], 0)
+        with db.connect(db.default_db_path(self.library)) as conn:
+            db.init_db(conn)
+            n = conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        self.assertEqual(n, 2)
+
     def test_discover_encrypted_clips_nested(self):
         # 2026.20+ layout after decrypt staging: events under
         # EncryptedClips/SentryClips (no plain SentryClips present).

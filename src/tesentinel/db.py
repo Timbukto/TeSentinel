@@ -125,6 +125,21 @@ def event_exists(conn: sqlite3.Connection, fingerprint: str) -> bool:
     return row is not None
 
 
+def find_event_by_signature(conn: sqlite3.Connection, name: str,
+                            signature: list[tuple[str, int]]) -> bool:
+    """True if an event with this name and identical (filename, size)
+    files already exists — the dedupe fallback for rows ingested under
+    older fingerprint formulas (e.g. ones that included file mtimes,
+    which change on every decrypt batch)."""
+    want = sorted(signature)
+    for row in conn.execute("SELECT id FROM events WHERE name = ?", (name,)):
+        have = sorted((r["filename"], r["size_bytes"])
+                      for r in get_files(conn, int(row["id"])))
+        if have == want:
+            return True
+    return False
+
+
 def insert_event(
     conn: sqlite3.Connection,
     *,
