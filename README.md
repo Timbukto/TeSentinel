@@ -311,3 +311,7 @@ Core dependencies: NumPy, Pillow, PyYAML, OpenCV (headless; bundles its own
 video decoding, so no system ffmpeg needed for analysis). Optional extras:
 `.[ml]` (detector), `.[web]` (UI + bundled ffmpeg for merging segments),
 `.[decrypt]` (encrypted-clip handling).
+
+## Support this work
+
+If this saves you review time, an optional tiny sponsorship helps cover the cheap-model tokens used to build, test, and maintain it: [github.com/sponsors/Timbukto](https://github.com/sponsors/Timbukto). No pressure and no perks — just small models, supervised by a human. Agent assist here is optional and token-budgeted by design (deterministic first, tokens second; AI proposes, human decides); sponsorships help fund developing and testing that workflow, and the tool is complete without it.
