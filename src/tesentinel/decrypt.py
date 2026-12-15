@@ -341,7 +341,8 @@ KeyFetcher = Callable[[list[ClipHeader]], "tuple[dict[str, bytes], dict[str, str
 def decrypt_tree(source: str | Path, output: str | Path, token: str | None = None, *,
                  env_file: str | Path | None = None, batch_size: int = 20,
                  skip_existing: bool = True, dry_run: bool = False,
-                 copy_plain: bool = True, key_fetcher: KeyFetcher | None = None) -> dict:
+                 copy_plain: bool = True, key_fetcher: KeyFetcher | None = None,
+                 skip_event_names: set[str] | None = None) -> dict:
     """Stage a decrypt-only mirror of *source* under *output*.
 
     Encrypted ``.mp4`` files are decrypted (keys fetched in batches unless
@@ -370,6 +371,7 @@ def decrypt_tree(source: str | Path, output: str | Path, token: str | None = Non
         "decrypted": 0,
         "would_decrypt": 0,
         "skipped_existing": 0,
+        "skipped_known": 0,
         "bytes_written": 0,
         "errors": [],
     }
@@ -378,6 +380,12 @@ def decrypt_tree(source: str | Path, output: str | Path, token: str | None = Non
     encrypted: list[tuple[Path, Path, ClipHeader]] = []
     for f in find_video_files(src_root):
         stats["files_seen"] += 1
+        # Events the library already has don't need re-decrypting (the
+        # decrypt+ingest cycle used to rewrite the whole stick's staging
+        # tree on every import just to be deduped downstream).
+        if skip_event_names and f.parent.name in skip_event_names:
+            stats["skipped_known"] += 1
+            continue
         dst = out_root / f.relative_to(src_root)
         if is_encrypted_clip(f):
             stats["encrypted_found"] += 1

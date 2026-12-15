@@ -745,6 +745,61 @@ class TestWebUi(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["verdict"], "boring")
 
+    def test_agent_reviewed_badge_filter_and_human_override(self):
+        # AI-reviewed events are marked with model attribution and stay
+        # separable from human-reviewed ones (badge, chips, ?source=).
+        with db.connect(db.default_db_path(self.library)) as conn:
+            db.init_db(conn)
+            db.add_feedback(
+                conn, self.event_id, "somewhat_interesting",
+                "agent: cyclist passes close, no contact (interest confidence medium)",
+                concern="low", source="agent", agent_model="Muse Ember",
+                agent_version="1.1 Free", agent_effort="512")
+        q = self.client.get("/").text
+        self.assertIn(">AI-reviewed<", q)
+        self.assertIn("Muse Ember 1.1 Free", q)
+        self.assertIn('href="/?source=agent">AI reviewed <b>1</b>', q)
+        self.assertNotIn('href="/?source=human"', q)
+        self.assertIn("2026-01-01_10-00-00",
+                      self.client.get("/?source=agent").text)
+        self.assertNotIn("2026-01-01_10-00-00",
+                         self.client.get("/?source=human").text)
+        d = self.client.get(f"/events/{self.event_id}").text
+        self.assertIn("via Muse Ember 1.1 Free (effort 512)", d)
+        # The owner's own later judgement supersedes: badge/filter flip
+        # to human while the agent row stays in history.
+        self.client.post(f"/events/{self.event_id}/feedback",
+                         data={"verdict": "boring", "note": "owner override"})
+        q2 = self.client.get("/").text
+        self.assertNotIn(">AI-reviewed<", q2)
+        self.assertIn('href="/?source=human">Human reviewed <b>1</b>', q2)
+        self.assertIn("2026-01-01_10-00-00",
+                      self.client.get("/?source=human").text)
+
+    def test_feedback_source_backfill_from_agent_prefix(self):
+        # Legacy DBs (feedback rows without a source column): init_db
+        # adds the columns and backfills source from the note prefix.
+        import sqlite3
+
+        legacy = self.library / "legacy.db"
+        conn = sqlite3.connect(legacy)
+        conn.execute(
+            "CREATE TABLE feedback (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " event_id INTEGER NOT NULL, verdict TEXT NOT NULL, concern TEXT,"
+            " camera TEXT, tag TEXT, note TEXT,"
+            " created_at TEXT NOT NULL DEFAULT (datetime('now')))")
+        conn.execute(
+            "INSERT INTO feedback(event_id, verdict, note) VALUES (1, 'boring', 'agent: old proposal')")
+        conn.execute(
+            "INSERT INTO feedback(event_id, verdict, note) VALUES (1, 'boring', 'owner note')")
+        conn.commit()
+        conn.close()
+        with db.connect(legacy) as conn:
+            db.init_db(conn)
+            rows = conn.execute(
+                "SELECT source FROM feedback ORDER BY id").fetchall()
+        self.assertEqual([r[0] for r in rows], ["agent", "human"])
+
     def test_two_axis_feedback_and_remove_restore(self):
         r = self.client.post(
             f"/events/{self.event_id}/feedback",

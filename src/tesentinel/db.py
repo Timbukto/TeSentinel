@@ -64,6 +64,10 @@ CREATE TABLE IF NOT EXISTS feedback (
     camera TEXT,
     tag TEXT,
     note TEXT,
+    source TEXT NOT NULL DEFAULT 'human',
+    agent_model TEXT,
+    agent_version TEXT,
+    agent_effort TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_files_event ON files(event_id);
@@ -112,6 +116,15 @@ def init_db(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE feedback ADD COLUMN camera TEXT")
     if "tag" not in fb_cols:
         conn.execute("ALTER TABLE feedback ADD COLUMN tag TEXT")
+    if "source" not in fb_cols:
+        conn.execute("ALTER TABLE feedback ADD COLUMN source TEXT NOT NULL DEFAULT 'human'")
+        # Backfill: rows recorded from agent proposals carry the
+        # long-standing "agent:" note prefix — mark them agent so
+        # pre-existing AI reviews stay separable from human ones.
+        conn.execute("UPDATE feedback SET source = 'agent' WHERE note LIKE 'agent:%'")
+    for _col in ("agent_model", "agent_version", "agent_effort"):
+        if _col not in fb_cols:
+            conn.execute(f"ALTER TABLE feedback ADD COLUMN {_col} TEXT")
     conn.execute(
         "INSERT INTO meta(key, value) VALUES('schema_version','1') "
         "ON CONFLICT(key) DO NOTHING"
@@ -257,10 +270,22 @@ def update_file_probe(conn: sqlite3.Connection, file_id: int, probe: dict) -> No
 
 def add_feedback(conn: sqlite3.Connection, event_id: int, verdict: str,
                  note: Optional[str] = None, concern: Optional[str] = None,
-                 camera: Optional[str] = None, tag: Optional[str] = None) -> int:
+                 camera: Optional[str] = None, tag: Optional[str] = None,
+                 source: str = "human", agent_model: Optional[str] = None,
+                 agent_version: Optional[str] = None,
+                 agent_effort: Optional[str] = None) -> int:
+    """Record one judgement. ``source`` is 'human' (owner, default) or
+    'agent' (AI-assisted review, owner-approved before recording); agent
+    rows carry the reviewing model's name/version/effort for provenance
+    so AI-reviewed events stay separable from human-reviewed ones."""
+    if source not in ("human", "agent"):
+        raise ValueError(f"feedback source must be 'human' or 'agent', got {source!r}")
     cur = conn.execute(
-        "INSERT INTO feedback(event_id, verdict, concern, camera, tag, note) VALUES (?, ?, ?, ?, ?, ?)",
-        (event_id, verdict, concern, camera or None, tag or None, note),
+        "INSERT INTO feedback(event_id, verdict, concern, camera, tag, note,"
+        " source, agent_model, agent_version, agent_effort)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (event_id, verdict, concern, camera or None, tag or None, note,
+         source, agent_model, agent_version, agent_effort),
     )
     return int(cur.lastrowid)
 

@@ -159,6 +159,31 @@ class TestDecrypt(unittest.TestCase):
         self.assertEqual(stats2["decrypted"], 0)
         self.assertGreaterEqual(stats2["skipped_existing"], 1)
 
+    def test_skip_known_events(self):
+        # Events the library already has are not re-decrypted (the
+        # decrypt->ingest cycle used to rewrite the whole stick's
+        # staging tree on every import).
+        known = _encrypt_clip(
+            self.src / "EncryptedClips" / "SentryClips" / "2026-04-01_10-00-00" /
+            "2026-04-01_09-59-00-front.mp4", _plaintext(9000), seed=5)
+        new = _encrypt_clip(
+            self.src / "EncryptedClips" / "SentryClips" / "2026-04-02_10-00-00" /
+            "2026-04-02_09-59-00-front.mp4", _plaintext(9000), seed=6)
+        seen: list = []
+        stats = dec.decrypt_tree(self.src.parent, self.out, key_fetcher=_fetcher(seen),
+                                 skip_event_names={"2026-04-01_10-00-00"})
+        self.assertEqual(stats["errors"], [])
+        self.assertEqual(stats["skipped_known"], 1)
+        self.assertEqual(stats["decrypted"], 1)
+        self.assertFalse(
+            (self.out / "TeslaCam" / "EncryptedClips" / "SentryClips" / "2026-04-01_10-00-00" /
+             "2026-04-01_09-59-00-front.mp4").exists())
+        self.assertTrue(
+            (self.out / "TeslaCam" / "EncryptedClips" / "SentryClips" / "2026-04-02_10-00-00" /
+             "2026-04-02_09-59-00-front.mp4").exists())
+        flat = [h for batch in seen for h in batch]
+        self.assertEqual(len(flat), 1)  # keys fetched only for the new event
+
     def test_dry_run_writes_nothing(self):
         _encrypt_clip(self.src / "e" / "front.mp4", _plaintext(9000), seed=2)
         stats = dec.decrypt_tree(self.src, self.out, key_fetcher=_fetcher([]),

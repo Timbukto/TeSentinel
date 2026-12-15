@@ -431,6 +431,9 @@ def render_pack(events: list[dict], library: Path, pack_dir: Path,
 - risk_flags: <none|close-proximity|panel-contact|door-swing|erratic-motion|close-vehicle-pass>
 - interest_confidence: <low|medium|high>
 - concern_confidence: <low|medium|high>
+- agent_model: <your model name, e.g. Muse Ember — optional, or set at import>
+- agent_version: <your model version, e.g. 1.1 Free — optional, or set at import>
+- agent_effort: <your effort setting, e.g. high — optional, or set at import>
 - note: <one line, e.g. what would change your mind>
 """)
     return "\n".join(lines)
@@ -484,7 +487,7 @@ def generate_agent_pack(library: str | Path, db_path: str | Path | None = None,
 
 
 _SECTION_RE = re.compile(r"^## #(\d+)\b", re.MULTILINE)
-_FIELD_RE = re.compile(r"^-\s*(interest_confidence|concern_confidence|interest|concern|camera|tag|subject|moment|risk_flags|confidence|note)"
+_FIELD_RE = re.compile(r"^-\s*(interest_confidence|concern_confidence|interest|concern|camera|tag|subject|moment|risk_flags|confidence|note|agent_model|agent_version|agent_effort)"
                        r"\s*:\s*(.*)$", re.MULTILINE)
 
 
@@ -557,11 +560,19 @@ def parse_agent_pack(text: str) -> tuple[list[dict[str, Any]], list[str]]:
             "risk_flags": risk_flags or None,
             "confidence": confidence or ic,
             "interest_confidence": ic, "concern_confidence": cc,
+            # Provenance: pack proposals are agent reviews by definition;
+            # model attribution comes from the verdict block fields or
+            # import-level flags (see cmd_agent_import).
+            "source": "agent",
+            "agent_model": fields.get("agent_model") or None,
+            "agent_version": fields.get("agent_version") or None,
+            "agent_effort": fields.get("agent_effort") or None,
         })
     return proposals, issues
 
 
-def feedback_command(proposal: dict[str, Any], library: str) -> str:
+def feedback_command(proposal: dict[str, Any], library: str,
+                     attribution: dict[str, Any] | None = None) -> str:
     """The owner-approved way to record one proposal (never applied automatically)."""
     parts = ["python", "-m", "tesentinel", "feedback", str(proposal["event_id"]),
              "--verdict", proposal["verdict"]]
@@ -572,5 +583,12 @@ def feedback_command(proposal: dict[str, Any], library: str) -> str:
     if proposal.get("tag"):
         parts += ["--tag", proposal["tag"]]
     parts += ["--note", json.dumps(proposal.get("note") or "agent:", ensure_ascii=False),
-              "--library", library]
+              "--library", library, "--source", "agent"]
+    attr = attribution or {}
+    for flag, key in (("--agent-model", "agent_model"),
+                      ("--agent-version", "agent_version"),
+                      ("--agent-effort", "agent_effort")):
+        val = proposal.get(key) or attr.get(key)
+        if val:
+            parts += [flag, json.dumps(str(val), ensure_ascii=False)]
     return " ".join(parts)

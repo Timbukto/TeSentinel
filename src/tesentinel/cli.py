@@ -32,6 +32,18 @@ def cmd_doctor(args) -> int:
     return doctor_main(argv)
 
 
+def _library_event_names(library: Path, db_arg: str | None = None) -> set[str]:
+    """Event names already in the library DB (for decrypt skipping)."""
+    db_file = _db_path(library, db_arg)
+    if not db_file.is_file():
+        return set()
+    try:
+        with db.connect(db_file) as conn:
+            return {str(r[0]) for r in conn.execute("SELECT name FROM events")}
+    except Exception:
+        return set()
+
+
 def _maybe_decrypt(args, cfg: dict, source: str, library: Path) -> tuple[str, bool]:
     """Stage decrypted clips when --decrypt / config enables it.
 
@@ -50,6 +62,7 @@ def _maybe_decrypt(args, cfg: dict, source: str, library: Path) -> tuple[str, bo
         env_file=getattr(args, "env_file", None),
         batch_size=int(dec_cfg.get("batch_size") or 20),
         dry_run=bool(getattr(args, "decrypt_dry_run", False)),
+        skip_event_names=_library_event_names(library, getattr(args, "db", None)),
     )
     print(json.dumps(stats, indent=2))
     return str(output), bool(stats["errors"])
@@ -68,6 +81,8 @@ def cmd_decrypt(args) -> int:
             batch_size=args.batch_size,
             skip_existing=args.skip_existing,
             dry_run=args.dry_run,
+            skip_event_names=(_library_event_names(Path(args.library), args.db)
+                              if getattr(args, "library", None) else None),
         )
     except decrypt_mod.DecryptError as exc:
         return _decrypt_failed(exc)
@@ -181,6 +196,14 @@ def cmd_serve(args) -> int:
 
 def cmd_feedback(args) -> int:
     library = Path(args.library)
+    source = getattr(args, "source", None) or "human"
+    agent_model = getattr(args, "agent_model", None)
+    agent_version = getattr(args, "agent_version", None)
+    agent_effort = getattr(args, "agent_effort", None)
+    if (agent_model or agent_version or agent_effort) and source != "agent":
+        print("error: --agent-model/--agent-version/--agent-effort require --source agent",
+              file=sys.stderr)
+        return 1
     with db.connect(_db_path(library, args.db)) as conn:
         db.init_db(conn)
         try:
@@ -191,7 +214,10 @@ def cmd_feedback(args) -> int:
         fid = db.add_feedback(conn, int(event["id"]), args.verdict, args.note,
                               concern=getattr(args, "concern", None),
                               camera=getattr(args, "camera", None),
-                              tag=getattr(args, "tag", None))
+                              tag=getattr(args, "tag", None),
+                              source=source, agent_model=agent_model,
+                              agent_version=agent_version,
+                              agent_effort=agent_effort)
     print(f"feedback #{fid} recorded: event {event['id']} ({event['name']}) = {args.verdict}")
     return 0
 
@@ -216,7 +242,8 @@ def cmd_agent_pack(args) -> int:
     print(f"\nPoint a vision-capable agent at this pack, have it fill the "
           f"Agent verdict blocks, then run:\n"
           f"  python -m tesentinel agent-import --library {args.library} "
-          f"--pack {result['pack_md']}")
+          f"--pack {result['pack_md']} --agent-model \"<model>\" "
+          f"--agent-version \"<version>\" --agent-effort \"<effort>\"")
     return 0
 
 
@@ -229,6 +256,14 @@ def cmd_agent_import(args) -> int:
         pack.read_text(encoding="utf-8", errors="replace"))
     for issue in issues:
         print(f"warning: {issue}", file=sys.stderr)
+    # Import-level attribution (per-proposal pack fields win when present).
+    attribution = {"agent_model": getattr(args, "agent_model", None),
+                   "agent_version": getattr(args, "agent_version", None),
+                   "agent_effort": getattr(args, "agent_effort", None)}
+    for p in proposals:
+        for k, v in attribution.items():
+            if v and not p.get(k):
+                p[k] = v
     if args.json:
         print(json.dumps({"proposals": proposals, "issues": issues}, indent=2))
         return 0
@@ -238,7 +273,7 @@ def cmd_agent_import(args) -> int:
     print(f"{len(proposals)} agent proposal(s) — review each, then run the "
           f"ones you accept (proposals are NOT recorded automatically):")
     for proposal in proposals:
-        print(agentpack.feedback_command(proposal, args.library))
+        print(agentpack.feedback_command(proposal, args.library, attribution))
     return 0
 
 
@@ -311,6 +346,9 @@ def build_parser() -> argparse.ArgumentParser:
     dec = sub.add_parser("decrypt", help="batch-decrypt 2026.20+ encrypted clips into a plain-MP4 staging tree")
     dec.add_argument("--source", required=True, help="drive root, TeslaCam folder, EncryptedClips/SentryClips folder, or one event folder")
     dec.add_argument("--output", required=True, help="where to write the decrypted tree (separate from --source)")
+    dec.add_argument("--library", default=None,
+                     help="existing library: skip events it already contains instead of re-decrypting them")
+    dec.add_argument("--db", default=None)
     add_decrypt_args(dec, standalone=True)
     dec.set_defaults(func=cmd_decrypt)
 
@@ -368,6 +406,14 @@ def build_parser() -> argparse.ArgumentParser:
     fb.add_argument("--tag", choices=["possible_ding", "door_no_risk", "definite_ding", "family"], default=None,
                     help="possible_ding = angle cannot confirm/deny contact; door_no_risk = geometry rules it out; definite_ding = contact visible; family = my family in frame (identity tag, pair with any verdict)")
     fb.add_argument("--note", default=None)
+    fb.add_argument("--source", choices=["human", "agent"], default="human",
+                    help="who recorded this judgement: you (human) or an approved AI review (agent)")
+    fb.add_argument("--agent-model", default=None,
+                    help="reviewing model name (with --source agent), e.g. 'Muse Ember'")
+    fb.add_argument("--agent-version", default=None,
+                    help="reviewing model version (with --source agent), e.g. '1.1 Free'")
+    fb.add_argument("--agent-effort", default=None,
+                    help="reviewing model's effort setting (with --source agent), e.g. 'high'")
     fb.add_argument("--library", required=True)
     fb.add_argument("--db", default=None)
     fb.set_defaults(func=cmd_feedback)
@@ -388,6 +434,12 @@ def build_parser() -> argparse.ArgumentParser:
     ai.add_argument("--library", required=True)
     ai.add_argument("--pack", required=True, help="filled agent_review.md from `agent-pack`")
     ai.add_argument("--json", action="store_true", help="emit proposals as JSON instead of shell commands")
+    ai.add_argument("--agent-model", default=None,
+                    help="reviewing model name stamped on every proposal lacking one, e.g. 'Muse Ember'")
+    ai.add_argument("--agent-version", default=None,
+                    help="reviewing model version stamped on every proposal lacking one, e.g. '1.1 Free'")
+    ai.add_argument("--agent-effort", default=None,
+                    help="reviewing model's effort setting stamped on every proposal lacking one, e.g. 'high'")
     ai.set_defaults(func=cmd_agent_import)
 
     rm = sub.add_parser("remove-event", help="move an event's library footage to trash (30-day purge window; labels/scores kept)")

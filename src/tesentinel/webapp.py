@@ -174,6 +174,7 @@ a.stat:hover{border-color:#41474f;text-decoration:none;transform:translateY(-1px
 .guidance{background:#2a2113;color:#f5c66b;border:1px solid #7a5a1e}
 .erratic{background:#7f1d1d;color:#fecaca;border:1px solid #b91c1c}
 .violent{background:#7f1d1d;color:#fecaca;border:1px solid #b91c1c}
+.agentrev{background:#312e81;color:#c7d2fe;border:1px solid #6366f1}
 .sustained{background:#713f12;color:#fde68a}
 .segbar button.violentseg{border-color:#b91c1c;background:#2a1215}
 .segbar button.sustainedseg{border-color:#f59e0b}
@@ -1207,6 +1208,22 @@ def _is_violent(e: dict[str, Any]) -> bool:
     return False
 
 
+def _agent_attribution(fb: dict[str, Any]) -> str:
+    """'via Muse Ember 1.1 Free (effort 512)' for an agent feedback row.
+
+    Empty for human rows. Model/version/effort are recorded at apply
+    time (see db.add_feedback) so AI reviews stay attributable and
+    separable from the owner's own judgements.
+    """
+    if (fb.get("source") or "human") != "agent":
+        return ""
+    bits = " ".join(p for p in (fb.get("agent_model"), fb.get("agent_version")) if p)
+    out = f"via {bits}" if bits else "via AI agent"
+    if fb.get("agent_effort"):
+        out += f" (effort {fb['agent_effort']})"
+    return out
+
+
 def _is_sustained(e: dict[str, Any]) -> bool:
     """Close person lingering: longest run >=25 sampled frames with a
     large close box (>=25% of frame). A distant person merely present for
@@ -1521,10 +1538,13 @@ class Library:
         files.sort(key=lambda f: (CAMERA_ORDER.get(f["camera"], 9), f["filename"]))
         feedback = [
             dict(fb) for fb in conn.execute(
-                "SELECT verdict, concern, camera, tag, note, created_at FROM feedback WHERE event_id = ?"
+                "SELECT verdict, concern, camera, tag, note, source,"
+                " agent_model, agent_version, agent_effort, created_at"
+                " FROM feedback WHERE event_id = ?"
                 " ORDER BY id DESC", (int(row["id"]),),
             ).fetchall()
         ]
+        _latest_whole = next((fb for fb in feedback if not fb.get("camera")), None)
         _ranked = [fb for fb in feedback if fb["verdict"] in _VERDICT_RANK]
         _agg_verdict = (
             max(_ranked, key=lambda fb: _VERDICT_RANK[fb["verdict"]])["verdict"]
@@ -1551,6 +1571,14 @@ class Library:
             "feedback": feedback,
             "latest_feedback": _agg_verdict,
             "latest_concern": _agg_concern,
+            # Provenance of the latest whole-event judgement: 'human' or
+            # 'agent' (with model attribution) — AI-reviewed events stay
+            # separable from human-reviewed ones in queue/filter/badges.
+            "latest_feedback_source": ((_latest_whole or {}).get("source") or "human")
+            if _latest_whole else None,
+            "latest_agent_model": (_latest_whole or {}).get("agent_model"),
+            "latest_agent_version": (_latest_whole or {}).get("agent_version"),
+            "latest_agent_effort": (_latest_whole or {}).get("agent_effort"),
             "tags": [t for t in ("possible_ding", "door_no_risk", "definite_ding", "family")
                      if any(fb.get("tag") == t for fb in feedback)],
             "has_whole_event_feedback": any(not fb.get("camera") for fb in feedback),
@@ -1607,6 +1635,10 @@ def _public_event(e: dict[str, Any]) -> dict[str, Any]:
         "reasons": e["reasons"],
         "latest_feedback": e["latest_feedback"],
         "latest_concern": e.get("latest_concern"),
+        "latest_feedback_source": e.get("latest_feedback_source"),
+        "latest_agent_model": e.get("latest_agent_model"),
+        "latest_agent_version": e.get("latest_agent_version"),
+        "latest_agent_effort": e.get("latest_agent_effort"),
         "has_whole_event_feedback": bool(e.get("has_whole_event_feedback")),
         "tags": e.get("tags") or [],
         "removed_at": e.get("removed_at"),
@@ -1661,7 +1693,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     def index(tier: str = Query(default=""), q: str = Query(default=""),
               date: str = Query(default=""), sort: str = Query(default=""),
               erratic: str = Query(default=""), violent: str = Query(default=""),
-              sustained: str = Query(default=""), analysed: str = Query(default="")):
+              sustained: str = Query(default=""), analysed: str = Query(default=""),
+              source: str = Query(default="")):
         events = lib.load_all()
         counts: dict[str, int] = {}
         for e in events:
@@ -1681,6 +1714,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             filtered = [e for e in filtered if _is_sustained(e)]
         if analysed == "1":
             filtered = [e for e in filtered if e["tier"] != "unanalysed"]
+        if source:
+            # Separate human-reviewed from AI-reviewed (latest whole-event
+            # judgement provenance); unreviewed events match neither.
+            filtered = [e for e in filtered if e.get("latest_feedback_source") == source]
         if sort in ("newest", "oldest"):
             def _dt_key(e: dict[str, Any]) -> tuple[float, int]:
                 dt = _parse_event_dt(e["name"])
@@ -1715,6 +1752,15 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 fb += '<span class="badge violent">Sudden spike</span>'
             if _is_sustained(e):
                 fb += '<span class="badge sustained">Sustained presence</span>'
+            if e.get("latest_feedback_source") == "agent":
+                _attr = _agent_attribution({
+                    "source": "agent",
+                    "agent_model": e.get("latest_agent_model"),
+                    "agent_version": e.get("latest_agent_version"),
+                    "agent_effort": e.get("latest_agent_effort")})
+                _atitle = f"AI-assisted review · {_attr}" if _attr else "AI-assisted review"
+                fb += (f'<span class="badge agentrev" '
+                       f'title="{html.escape(_atitle, quote=True)}">AI-reviewed</span>')
             if "definite_ding" in (e.get("tags") or []):
                 fb += '<span class="badge defding">Door ding!</span>'
             if "possible_ding" in (e.get("tags") or []):
@@ -1779,6 +1825,17 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             f'<a class="stat" href="/?tier=unanalysed">Not Analysed '
             f'<b>{counts.get("unanalysed", 0)}</b></a>'
             if counts.get("unanalysed", 0) else ""
+        )
+        # AI- vs human-reviewed counts (latest whole-event judgement
+        # provenance), each rendered only when non-zero — like the
+        # Not Analysed chip, they describe the current review mix.
+        _human_n = sum(1 for e in events if e.get("latest_feedback_source") == "human")
+        _agent_n = sum(1 for e in events if e.get("latest_feedback_source") == "agent")
+        source_chips_html = (
+            (f'<a class="stat" href="/?source=human">Human reviewed <b>{_human_n}</b></a>'
+             if _human_n else "")
+            + (f'<a class="stat" href="/?source=agent">AI reviewed <b>{_agent_n}</b></a>'
+               if _agent_n else "")
         )
         # While analysis is still running, make the analysed-first
         # priority unmissable (banner below) and keep Next Unreviewed on
@@ -1925,6 +1982,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
     <a class="stat" href="/?tier=brief_look">Brief Look <b>{counts.get('brief_look', 0)}</b></a>
     <a class="stat" href="/?tier=likely_boring">Likely Boring <b>{counts.get('likely_boring', 0)}</b></a>
     {notanalysed_stat_html}
+    {source_chips_html}
     {reanalysed_stat_html}
     <a class="stat" href="/?erratic=1">Erratic Only <b>{sum(1 for e in events if _is_erratic(e))}</b></a>
     <a class="stat" href="/?violent=1">Sudden Spike Only <b>{sum(1 for e in events if _is_violent(e))}</b></a>
@@ -2583,7 +2641,10 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                if fb.get("concern") else "")
             + (f' <span class="badge {TAG_BADGE_CLASSES[fb["tag"]]}">{html.escape(TAG_LABELS[fb["tag"]])}</span>'
                if fb.get("tag") in TAG_LABELS else "")
-            + f' {html.escape(fb.get("note") or "")} <small>{html.escape(str(fb.get("created_at") or ""))}</small></li>'
+            + f' {html.escape(fb.get("note") or "")}'
+            + (f' <span class="sub">{html.escape(_agent_attribution(fb))}</span>'
+               if _agent_attribution(fb) else "")
+            + f' <small>{html.escape(str(fb.get("created_at") or ""))}</small></li>'
             for fb in event["feedback"]
         ) or "<li>None yet</li>"
         vlm_html = ""
@@ -2828,6 +2889,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <div class="titlerow">{_badge(event["tier"])}
     {'<span class="badge reanalysed">Re-analysed</span>' if _is_reanalysed(event) and not _migration_done else ''}
     {'<span class="badge violent">Sudden spike</span>' if _is_violent(event) else ''}
+    {('<span class="badge agentrev" title="AI-assisted review">AI-reviewed</span>'
+      if event.get("latest_feedback_source") == "agent" else '')}
     {'<span class="badge sustained">Sustained presence</span>' if _is_sustained(event) else ''}
     {'<span class="badge family">Family</span>' if "family" in (event.get("tags") or []) else ''}
     <h1>#{event['id']} {html.escape(event['name'])}</h1>

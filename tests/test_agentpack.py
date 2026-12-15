@@ -123,6 +123,9 @@ class TestAgentPack(unittest.TestCase):
 - risk_flags: none
 - interest_confidence: high
 - concern_confidence: medium
+- agent_model: Muse Ember
+- agent_version: 1.1 Free
+- agent_effort: 512
 - note: routine night shopping, nothing near the car
 
 ## #10 2026-01-04_21-15-00 — REVIEW (95)
@@ -166,9 +169,22 @@ class TestAgentPack(unittest.TestCase):
         self.assertEqual(proposals[1]["confidence"], "low")
         self.assertIn("(confidence low)", proposals[1]["note"])
         self.assertTrue(any("#9" in i for i in issues))
+        self.assertEqual(p["source"], "agent")
+        self.assertEqual(p["agent_model"], "Muse Ember")
+        self.assertEqual(p["agent_version"], "1.1 Free")
+        self.assertEqual(p["agent_effort"], "512")
         cmd = agentpack.feedback_command(p, "mylib")
         self.assertIn("feedback 7 --verdict boring --concern none", cmd)
-        self.assertIn("--library mylib", cmd)
+        self.assertIn("--library mylib --source agent", cmd)
+        self.assertIn('--agent-model "Muse Ember"', cmd)
+        self.assertIn('--agent-version "1.1 Free"', cmd)
+        self.assertIn('--agent-effort "512"', cmd)
+        # Import-level attribution fills proposals that lack their own.
+        cmd2 = agentpack.feedback_command(
+            {"event_id": 7, "verdict": "boring", "note": "agent: x"}, "mylib",
+            {"agent_model": "Muse Ember", "agent_version": "1.1 Free",
+             "agent_effort": "512"})
+        self.assertIn('--agent-model "Muse Ember"', cmd2)
 
     def test_hero_only_and_token_estimate(self):
         result = agentpack.generate_agent_pack(self.library, limit=10,

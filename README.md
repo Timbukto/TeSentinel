@@ -196,6 +196,37 @@ was triggered by activity; proximity, dwell and novelty for that spot are.
 - **Remove routine footage** with the labelled-bulk action; the 30-day
   trash is restorable, and labels/metrics stay in the DB for calibration.
 
+### Human + AI review, together
+
+The weekly rhythm this adds up to:
+
+1. **Import & analyse** — decrypt only what's new, ingest, parallel GPU
+   analysis. While it runs, the queue banner steers you to analysed
+   events first; unanalysed clips show as pending until they land.
+2. **Skim & sign off the obvious** — top-moment sign-offs for clear calls,
+   and the same-spot panel bulk-labels the routine neighbours of a boring
+   anchor at zero token cost.
+3. **Let AI do a first pass on the surplus** — an optional, token-budgeted
+   agent pack (smart-select picks events the deterministic workflows
+   can't bulk) gets proposed interest × concern labels with plain-words
+   moment descriptions and confidences. Nothing is recorded yet.
+4. **You dispose** — approve, edit, or reject each proposal. Approved AI
+   labels are recorded *marked as AI-reviewed*, carrying the reviewing
+   model's name, version, and effort — forever separable from your own
+   labels via the AI-reviewed badge and Human/AI filters. Your later
+   judgement always supersedes as the latest word; the AI row stays in
+   history for provenance.
+5. **Both feed calibration** — agreements confirm the filters; disagreements
+   (yours vs the score, yours vs the AI's) become teaching examples,
+   protected from bulk removal until their pattern is redundant.
+
+The principles underneath: deterministic first, tokens second; AI proposes,
+human decides — agents describe observable behaviour and never tag identity
+(you tag Family from arrival/departure context); and provenance is never
+blurred, so a queue filtered to *your* labels alone is always one click
+away. AI review is an accelerator on the same taxonomy, not a second
+source of truth. (Full protocol: [Guide §6.5](GUIDE.md#65-agent-assisted-review-optional-token-budgeted).)
+
 ## Storage headline
 
 Measured example (owner's 115 GB stick, ~2 weeks): events median 0.33 GB /
