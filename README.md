@@ -14,6 +14,13 @@ modifies your original footage.**
 > "Tesla" and "Sentry Mode" are trademarks of Tesla, Inc.; they are used here
 > only to describe the footage this tool works with.
 
+> **Warning for testers and developers: buy a backup USB stick, or be
+> diligent about returning your stick to the car.** It is easy to forget
+> while hacking away. The intended use is to test and improve, but over
+> time the normal pattern becomes plugging the stick back in only *after*
+> you spot an issue, which means the footage you wanted was never recorded.
+> A cheap second stick that lives in the car closes that gap.
+
 ## Why you'll actually review your Sentry footage now
 
 Every Sentry trigger saves ~11 minutes from up to 6 cameras — and firmware
