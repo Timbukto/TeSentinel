@@ -57,7 +57,7 @@ Every Sentry trigger saves ~11 minutes from up to 6 cameras — and firmware
   gallery to leak, pool or misuse, and a family match only ever deprioritises
   an event — it never deletes footage, never labels a person suspicious, and
   searching by date/time always overrides it.
-- **Market-day sessions handled as sessions:** a busy spot generates dozens
+- **Busy parking sessions handled as sessions:** a busy spot generates dozens
   of near-identical triggers per visit. Same-spot clusters are split into
   visits — review the arrival, the top few events in between, and the
   departure, then bulk-label the routine rest in one click. Erratic
