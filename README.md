@@ -43,8 +43,8 @@ Every Sentry trigger saves ~11 minutes from up to 6 cameras — and firmware
   Most top-of-queue REVIEW events turn out to be you or your family doing
   ordinary things — cleaning, loading, arriving home. The local **Face
   enrollment** page (`/faces`) fixes that at the source: tag one clear photo
-  per person once (visa photos are perfect), each child by name — children
-  can carry an optional birth month (never the exact day) so their enrollment
+  per person once (a clear front-facing photo works best), each person individually — minors
+  can carry an optional birth month (never the exact day) so enrollment
   drops automatically at 18 unless they consent as adults to stay — and familiar
   faces can be recognised as familiar instead of reviewed as suspicious.
   Enrollment is opt-in, person by person — untagged faces are simply ignored,
@@ -89,7 +89,7 @@ limits at fleet scale that a local tool doesn't have:
   Tesla rationally samples exceptional cases fleet-wide for training rather
   than downloading everyone's boring mass.
 - **Personalization:** one-size-fits-all defaults can't learn that routine
-  traffic at *your* lot is boring while a cat on *your* bumper is
+  traffic at a familiar lot is boring while an animal on the car is
   interesting. Your labels teach exactly that, locally.
 - **Iteration speed:** a new filter here is a branch, a PR, and an evening's
   testing — not a firmware-train quarter.
@@ -101,15 +101,11 @@ this is the weekly triage job it was never built for.
 **New to the tool? Follow the [User Guide](GUIDE.md)** — decrypt, analyse,
 review, label and retention, step by step.
 
-> Status (Dec 2026): the owner's real 96-event library has been processed
-> end-to-end (decrypt → parallel GPU analysis → review) **and fully
-> labelled** — 75 boring, 11 somewhat interesting, 9 interesting,
-> 1 very interesting, with no interesting event hiding below the REVIEW
-> tier. 82 routine events sit in the restorable 30-day trash; 14 kept
-> (family, teaching examples, genuine-concern). Next gate is scoring
-> recalibration from that labelled set (vehicle-pass proximity was
-> demoted in PR #32; re-analyse to measure the shift) — validate recall
-> on your own footage before trusting the "likely boring" tier.
+> Status (Dec 2026): validated end-to-end on a real labelled library
+> (decrypt → parallel GPU analysis → review), with no interesting event
+> hiding below the REVIEW tier in that sample. Next gate is scoring
+> recalibration from labelled data — validate recall on your own footage
+> before trusting the "likely boring" tier.
 
 **A note from the original developer:** I think this is a good start — the
 workflow above is real and daily-usable on my own library — but the project
@@ -144,7 +140,7 @@ sudden background burst), runs the full pipeline, and writes
 # 2. Ingest + analyse + report (idempotent: re-runs only process new events)
 .\.venv\Scripts\python -m tesentinel pipeline `
     --source <staging> --library <library> `
-    --config configs\desktop-4060.yaml --workers 4
+    --config configs\desktop.yaml --workers 4
 
 # 3. Review labour in the browser
 .\.venv\Scripts\python -m tesentinel serve --library <library> --port 18765
@@ -197,7 +193,7 @@ was triggered by activity; proximity, dwell and novelty for that spot are.
   family at the car is almost always the interesting capture (doors, handles,
   loading), so its top-moment button presets Interesting + Family in one click.
 - **Tag family faces once** on the Face enrollment page (`/faces`): one clear
-  photo per person, children named individually. Strangers as “Not like us”
+  photo per person, each person individually. Strangers as “Not like us”
   are validation-only — never enrolled, never templated; scoring keeps
   aggregate numbers and discards the crop. Untagged faces are ignored.
 - **Remove routine footage** with the labelled-bulk action; the 30-day
@@ -236,7 +232,7 @@ source of truth. (Full protocol: [Guide §6.5](GUIDE.md#65-agent-assisted-review
 
 ## Storage headline
 
-Measured example (owner's 115 GB stick, ~2 weeks): events median 0.33 GB /
+Measured example (128 GB-class stick, ~2 weeks): events median 0.33 GB /
 mean 0.84 GB; Sentry generation ~5 GB/day average, 8–17 GB on busy days;
 rolling `RecentClips` ~42 GB auto-overwritten (never imported). The car
 deletes oldest Sentry events when full, so un-downloaded footage starts
@@ -294,8 +290,7 @@ Details and the gap-deadline formula: [GUIDE.md §8](GUIDE.md#8-storage-planning
   matching on top of enrollment tagging (validate on tagged photos + aggregate-only
   "Not like us" negatives before any queue deprioritisation is trusted).
 - **Phase 2:** VLM pass on survivors (desktop profile) compared against labels.
-- **Phase 3:** feedback-driven personal rules ("ignore the neighbour's
-  morning walk", "my cleaning sessions are routine").
+- **Phase 3:** feedback-driven personal rules ("ignore routine passers-by at home", "owner cleaning sessions are routine").
 
 ## Development
 
