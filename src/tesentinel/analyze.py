@@ -293,7 +293,8 @@ def analyze_event(
     duration_by_cam: dict[str, float] = {}
     segment_summaries: list[dict[str, Any]] = []
     for f in files:
-        path = Path(f["library_path"]) if f["library_path"] else Path(f["source_path"] or "")
+        path = db.resolve_stored_path(
+            f["library_path"] or f["source_path"], library) or Path("")
         cam = f["camera"]
         samples_by_cam.setdefault(cam, [])
         if not path.is_file():

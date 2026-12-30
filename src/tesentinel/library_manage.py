@@ -25,18 +25,56 @@ def _db_file(library: Path, db_path: str | Path | None) -> Path:
     return Path(db_path) if db_path else db.default_db_path(library)
 
 
-def _rewrite_prefix(conn, event_id: int, old: str, new: str) -> None:
+def _rewrite_prefix(conn, event_id: int, old: str, new: str,
+                    library: Path | None = None) -> None:
     if not old or old == new:
         return
+
+    def _resolved(stored: Any) -> str:
+        # Stored paths may predate a move to this OS/library (see
+        # db.resolve_stored_path); compare/resolve in current terms.
+        if library is None or not stored:
+            return str(stored or "")
+        resolved = db.resolve_stored_path(stored, library)
+        return str(resolved) if resolved is not None else str(stored)
+
+    def _relocated(stored: Any) -> str | None:
+        """``stored`` rewritten from under ``old`` to under ``new``, or None.
+
+        The footage has usually just been moved, so existence-based
+        resolution cannot find it at the old location any more. Fall
+        back to matching the longest tail of ``old`` inside the stored
+        components (``C:\\SentryLibrary\\events\\<ev>\\<file>`` against
+        ``<library>/events/<ev>`` → ``<new>/<file>``).
+        """
+        if not stored:
+            return None
+        resolved = _resolved(stored)
+        if resolved.startswith(old):
+            return new + resolved[len(old):]
+        old_parts = [p for p in old.replace("\\", "/").split("/") if p]
+        stored_parts = [p for p in str(stored).replace("\\", "/").split("/")
+                        if p not in ("", ".")]
+        if stored_parts and len(stored_parts[0]) == 2 and stored_parts[0][1] == ":":
+            stored_parts = stored_parts[1:]
+        for n in range(min(len(old_parts), len(stored_parts)), 0, -1):
+            tail = old_parts[-n:]
+            for i in range(len(stored_parts) - n + 1):
+                if stored_parts[i:i + n] == tail:
+                    remainder = stored_parts[i + n:]
+                    return (str(Path(new).joinpath(*remainder))
+                            if remainder else new)
+        return None
+
     rows = conn.execute(
         "SELECT id, library_path FROM files WHERE event_id = ?", (event_id,)
     ).fetchall()
     for r in rows:
-        p = r["library_path"] or ""
-        if p.startswith(old):
+        relocated = _relocated(r["library_path"])
+        if relocated is not None:
             conn.execute(
                 "UPDATE files SET library_path = ? WHERE id = ?",
-                (new + p[len(old):], int(r["id"])),
+                (relocated, int(r["id"])),
             )
     row = conn.execute(
         "SELECT metrics_json FROM analyses WHERE event_id = ?", (event_id,)
@@ -46,8 +84,9 @@ def _rewrite_prefix(conn, event_id: int, old: str, new: str) -> None:
         sheets = metrics.get("contact_sheets") or {}
         changed = False
         for cam, path in list(sheets.items()):
-            if isinstance(path, str) and path.startswith(old):
-                sheets[cam] = new + path[len(old):]
+            relocated = _relocated(path) if isinstance(path, str) else None
+            if relocated is not None:
+                sheets[cam] = relocated
                 changed = True
         if changed:
             metrics["contact_sheets"] = sheets
@@ -72,12 +111,13 @@ def remove_event(library: str | Path, ref: str,
         trash_entry = library / "trash" / f"{stamp}-event{event_id}"
         moved: list[str] = []
         mode = event["ingest_mode"]
-        lib_dir = Path(event["library_dir"]) if event["library_dir"] else None
+        lib_dir = (db.resolve_stored_path(event["library_dir"], library)
+                   if event["library_dir"] else None)
         if mode != "reference" and lib_dir and lib_dir.is_dir():
             dest = trash_entry / "events" / lib_dir.name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(lib_dir), str(dest))
-            _rewrite_prefix(conn, event_id, str(lib_dir), str(dest))
+            _rewrite_prefix(conn, event_id, str(lib_dir), str(dest), library)
             conn.execute("UPDATE events SET library_dir = ? WHERE id = ?",
                          (str(dest), event_id))
             moved.append(str(dest))
@@ -86,7 +126,7 @@ def remove_event(library: str | Path, ref: str,
             dest = trash_entry / "analysis" / f"event-{event_id}"
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(adir), str(dest))
-            _rewrite_prefix(conn, event_id, str(adir), str(dest))
+            _rewrite_prefix(conn, event_id, str(adir), str(dest), library)
             moved.append(str(dest))
         removed_at = datetime.now(timezone.utc).isoformat()
         conn.execute("UPDATE events SET removed_at = ? WHERE id = ?",
@@ -111,7 +151,8 @@ def restore_event(library: str | Path, ref: str,
                     "already_active": True, "moved": []}
         moved: list[str] = []
         mode = event["ingest_mode"]
-        lib_dir = Path(event["library_dir"]) if event["library_dir"] else None
+        lib_dir = (db.resolve_stored_path(event["library_dir"], library)
+                   if event["library_dir"] else None)
         trash_root = library / "trash"
         if (mode != "reference" and lib_dir and lib_dir.is_dir()
                 and lib_dir.is_relative_to(trash_root)):
@@ -119,7 +160,7 @@ def restore_event(library: str | Path, ref: str,
             dest = library / "events" / lib_dir.name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(lib_dir), str(dest))
-            _rewrite_prefix(conn, event_id, str(lib_dir), str(dest))
+            _rewrite_prefix(conn, event_id, str(lib_dir), str(dest), library)
             conn.execute("UPDATE events SET library_dir = ? WHERE id = ?",
                          (str(dest), event_id))
             moved.append(str(dest))
@@ -132,7 +173,7 @@ def restore_event(library: str | Path, ref: str,
             dest = library / "analysis" / f"event-{event_id}"
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(trashed_adir), str(dest))
-            _rewrite_prefix(conn, event_id, str(trashed_adir), str(dest))
+            _rewrite_prefix(conn, event_id, str(trashed_adir), str(dest), library)
             moved.append(str(dest))
         conn.execute("UPDATE events SET removed_at = NULL WHERE id = ?", (event_id,))
         conn.commit()
