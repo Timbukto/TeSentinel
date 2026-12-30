@@ -44,6 +44,12 @@ def _event_to_dict(row: Any, files: list[Any], base: Path) -> dict[str, Any]:
     except (ValueError, TypeError):
         vlm = None
     sheets = metrics.get("contact_sheets") or {}
+
+    def _rel_stored(stored: Any) -> str:
+        resolved = db.resolve_stored_path(stored, base)
+        return _rel(str(resolved) if resolved else None, base)
+
+    _library_dir = db.resolve_stored_path(row["library_dir"], base)
     return {
         "id": int(row["id"]),
         "name": row["name"],
@@ -53,13 +59,13 @@ def _event_to_dict(row: Any, files: list[Any], base: Path) -> dict[str, Any]:
         "vlm": vlm,
         "status": row["analysis_status"],
         "error": row["analysis_error"],
-        "library_dir": row["library_dir"],
-        "contact_sheets": {cam: _rel(p, base) for cam, p in sheets.items()},
+        "library_dir": str(_library_dir) if _library_dir else row["library_dir"],
+        "contact_sheets": {cam: _rel_stored(p) for cam, p in sheets.items()},
         "videos": [
             {
                 "camera": f["camera"],
                 "filename": f["filename"],
-                "path": _rel(f["library_path"] or f["source_path"], base),
+                "path": _rel_stored(f["library_path"] or f["source_path"]),
                 "duration_sec": f["duration_sec"],
             }
             for f in files

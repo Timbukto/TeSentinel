@@ -185,6 +185,9 @@ def _fingerprint(sheet_path: Path, width: int, height: int):
 def _resolve(path: str | None, library: Path) -> Optional[Path]:
     if not path:
         return None
+    resolved = db.resolve_stored_path(path, library)
+    if resolved is not None and resolved.exists():
+        return resolved
     p = Path(path)
     return p if p.is_absolute() else library / p
 

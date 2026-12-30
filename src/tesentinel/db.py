@@ -78,6 +78,42 @@ def default_db_path(library: Path) -> Path:
     return Path(library) / "sentry_ai.db"
 
 
+def resolve_stored_path(stored: str | Path | None,
+                        library: str | Path) -> Optional[Path]:
+    """Resolve a DB-stored path against the current library location.
+
+    Stored paths are absolute at ingest time, so a library copied to
+    another machine — or from Windows to Linux, where ``C:\\...`` paths
+    never exist — otherwise reads as "video file missing on disk" even
+    though the footage sits under the library. Resolution order: the
+    path as stored, then the longest suffix of it that exists under
+    ``library`` (``C:\\SentryLibrary\\events\\<event>\\<file>`` →
+    ``<library>/events/<event>/<file>``), then
+    ``<library>/events/<event>/<file>`` from the last two components
+    (covers ``source_path`` staging trees, which have no ``events/``
+    segment). Returns the stored path unchanged when nothing exists,
+    so callers keep their usual missing-file handling. The DB itself
+    is never rewritten — a library moved back keeps working too.
+    """
+    if not stored:
+        return None
+    stored_path = Path(stored)
+    if stored_path.exists():
+        return stored_path
+    parts = [p for p in str(stored).replace("\\", "/").split("/")
+             if p not in ("", ".")]
+    if parts and len(parts[0]) == 2 and parts[0][1] == ":":
+        parts = parts[1:]  # Windows drive letter, e.g. "C:"
+    library = Path(library)
+    candidates = [library.joinpath(*parts[i:]) for i in range(len(parts))]
+    if len(parts) >= 2:
+        candidates.append(library / "events" / parts[-2] / parts[-1])
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return stored_path
+
+
 @contextmanager
 def connect(db_path: str | Path) -> Iterator[sqlite3.Connection]:
     db_path = Path(db_path)

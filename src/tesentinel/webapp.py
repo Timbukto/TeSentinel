@@ -1533,8 +1533,17 @@ class Library:
             db.init_db(conn)
             self._inited = True
 
+    def _resolved(self, stored: Any) -> Optional[str]:
+        # A library copied from another OS/machine keeps its old absolute
+        # paths in the DB; resolve them against the library as served.
+        resolved = db.resolve_stored_path(stored, self.library)
+        return str(resolved) if resolved is not None else None
+
     def _event_dict(self, conn, row) -> dict[str, Any]:
         files = [dict(f) for f in db.get_files(conn, int(row["id"]))]
+        for f in files:
+            f["library_path"] = self._resolved(f.get("library_path"))
+            f["source_path"] = self._resolved(f.get("source_path"))
         files.sort(key=lambda f: (CAMERA_ORDER.get(f["camera"], 9), f["filename"]))
         feedback = [
             dict(fb) for fb in conn.execute(
@@ -1566,7 +1575,7 @@ class Library:
             "vlm": _loads(row["vlm_json"], None),
             "status": row["analysis_status"],
             "error": row["analysis_error"],
-            "library_dir": row["library_dir"],
+            "library_dir": self._resolved(row["library_dir"]),
             "files": files,
             "feedback": feedback,
             "latest_feedback": _agg_verdict,
@@ -1583,7 +1592,8 @@ class Library:
                      if any(fb.get("tag") == t for fb in feedback)],
             "has_whole_event_feedback": any(not fb.get("camera") for fb in feedback),
             "removed_at": row["removed_at"] if "removed_at" in row.keys() else None,
-            "contact_sheets": metrics.get("contact_sheets") or {},
+            "contact_sheets": {cam: self._resolved(p) for cam, p in
+                               (metrics.get("contact_sheets") or {}).items()},
         }
 
     def load_all(self) -> list[dict[str, Any]]:
@@ -1610,7 +1620,12 @@ class Library:
         with db.connect(self.db_path) as conn:
             self._ensure_inited(conn)
             row = conn.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
-            return dict(row) if row else None
+            if not row:
+                return None
+            f = dict(row)
+            f["library_path"] = self._resolved(f.get("library_path"))
+            f["source_path"] = self._resolved(f.get("source_path"))
+            return f
 
     def add_feedback(self, event_id: int, verdict: str, note: str,
                      concern: str | None = None, camera: str | None = None,
