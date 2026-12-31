@@ -1201,6 +1201,15 @@ class TestWebUi(unittest.TestCase):
         # A short distant presence is routine: no window at all.
         brief_dets = [[t, 0.04, 0.04] for t in range(0, 50, 5)]
         self.assertEqual(_peak_windows(distant_series[:10], brief_dets), [])
+        # Driving legs split out at analysis: bins outside the parked
+        # window(s) never form Moments, however violent the ego-motion.
+        mixed_series = [[t, 0.0, 50.0 if t in (10, 200) else 0.0]
+                        for t in range(0, 300, 10)]
+        self.assertEqual(
+            [w["t0"] for w in _peak_windows(mixed_series, [],
+                                            parked_intervals=[[150, 300]])],
+            [200])
+        self.assertEqual(len(_peak_windows(mixed_series, [])), 2)
 
         person_reasons = _camera_person_reasons({"detections": {
             "back": [[0, 0.0, 0.0], [1, 0.20, 0.20], [2, 0.10, 0.10], [3, 0.0, 0.0]],
