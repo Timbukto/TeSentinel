@@ -120,8 +120,8 @@ does venv + install + `doctor` in one go (`-WithML -WithWeb -WithDecrypt`).
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Contributions welcome; by contributing you agree
-your contributions are licensed under MIT.
+GPL-3.0 — see [LICENSE](LICENSE). Contributions welcome; by contributing you agree
+your contributions are licensed under GPL-3.0.
 
 Core dependencies: NumPy, Pillow, PyYAML, OpenCV (headless). Optional extras:
 `.[ml]` (detector), `.[web]` (UI + bundled ffmpeg), `.[decrypt]`
