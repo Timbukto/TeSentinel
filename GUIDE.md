@@ -227,7 +227,7 @@ event timeline, exactly like Tesla’s viewer.
 
 - **Camera tabs** (top, with thumbnails) switch angle, keeping your timeline place.
 - **Speed buttons (1×/2×/4×) + Replay** sit above the player — no hunting through the browser’s own menu.
-- **Segment time buttons** (12-hour wall-clock, e.g. `12:31 PM`) jump minute by minute. Amber = a motion moment inside; dimmed = static segment.
+- **Segment time buttons** (12-hour wall-clock, e.g. `12:31 PM`) jump minute by minute. Amber = a motion moment inside; dimmed = static segment; struck-through = driving footage excluded from scoring and Moments.
 - **Moments buttons** jump straight to action windows (big frame change or a close person — bland small detections don’t qualify).
 - **All angles** shows every view at once when something spans angles (e.g. circling the car). You rarely need it.
 - Quiet angles (no moments) are dimmed in the tabs — deprioritised, never removed. Click one any time; nothing is hidden from you.
@@ -236,9 +236,14 @@ Reasons name the angle now, e.g. *“Person in Back camera in 42 sampled
 frame(s) (largest box ~31% of frame)”* — go straight to that angle.
 
 > Arrival footage is normal: the bundle’s pre-trigger minutes can include
-> you driving in and parking before Sentry was armed. Skip those segments
-> with the time buttons; automatic driving-segment flags are a planned
-> refinement, validated against labels before being trusted.
+> you driving in and parking before Sentry was armed. Analysis now splits
+> those driving legs out automatically (ego-motion across all cameras,
+> corroborated by the segments’ container fps): when a bundle contains at
+> least a minute of driving and a minute of parked footage, the score,
+> hero frames and Moments come from the parked window(s) only, the detail
+> page names that window, and the driving segments show struck-through
+> (still fully playable — nothing is trimmed or deleted). Pure-parked and
+> pure-driving bundles are scored in full exactly as before.
 
 ### 6.3 Label in two axes — interest × concern
 

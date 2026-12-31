@@ -217,6 +217,7 @@ input[type=checkbox]{min-height:0;width:17px;height:17px;accent-color:var(--ambe
 .segbar{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .segbar button{font-size:12px;font-variant-numeric:tabular-nums;padding:4px 10px;flex:1 1 64px}
 .segbar button.staticseg{color:var(--mut)}
+.segbar button.driveseg{color:var(--mut);text-decoration:line-through;opacity:.55}
 .segbar button.momentseg{border-color:var(--amber);background:#2a2113}
 .seglabel{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin-top:10px}
 .moments{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
@@ -1100,9 +1101,11 @@ def _thumb_cam(e: dict[str, Any]) -> Optional[str]:
         return None
     series_all = ((e.get("metrics") or {}).get("series") or {})
     dets_all = ((e.get("metrics") or {}).get("detections") or {})
+    _pivs = _parked_intervals(e.get("metrics"))
     best_cam, best_key = None, (-1, -1.0)
     for cam in sheets:
-        windows = _peak_windows(series_all.get(cam) or [], dets_all.get(cam) or [])
+        windows = _peak_windows(series_all.get(cam) or [], dets_all.get(cam) or [],
+                                parked_intervals=_pivs)
         key = (len(windows), sum(float(w.get("peak_pct") or 0) for w in windows))
         if key > best_key:
             best_cam, best_key = cam, key
@@ -1403,12 +1406,38 @@ def _cluster_eligible(cluster: list[dict[str, Any]], events: list[dict[str, Any]
     return out
 
 
-def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str, Any]]:
+def _parked_intervals(metrics: Any) -> Optional[list[list[float]]]:
+    """Parked scoring intervals from analysis, or None when driving was not
+    excluded (pure parked bundles, pre-split analyses). Moments/hero-camera
+    picks are restricted to these intervals when present — driving legs of a
+    Sentry bundle are out of scope and must not win the top-moment buttons."""
+    info = ((metrics or {}).get("parked") or {}) if isinstance(metrics, dict) else {}
+    if not info.get("excluded_driving"):
+        return None
+    ivs = []
+    for iv in info.get("intervals") or []:
+        try:
+            a, b = float(iv[0]), float(iv[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if b > a:
+            ivs.append([a, b])
+    return ivs or None
+
+
+def _in_parked(t: float, ivs: Optional[list[list[float]]]) -> bool:
+    return ivs is None or any(a <= t < b for a, b in ivs)
+
+
+def _peak_windows(series: Any, detections: Any, limit: int = 6,
+                  parked_intervals: Optional[list[list[float]]] = None) -> list[dict[str, Any]]:
     """Merge 1s-binned samples into motion/proximity windows worth reviewing.
 
     A bin qualifies on big frame change OR a large close person box —
     bland person presence alone (small box) does not qualify. Windows
-    separated by <=8s merge; the strongest `limit` windows win.
+    separated by <=8s merge; the strongest `limit` windows win. When
+    `parked_intervals` is given (driving legs split out at analysis time),
+    bins outside the parked window(s) never form Moments.
     """
     det = {
         int(round(float(d[0]))): d
@@ -1420,6 +1449,8 @@ def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str
         if not isinstance(row, (list, tuple)) or len(row) < 3:
             continue
         t = int(float(row[0]))
+        if not _in_parked(float(t), parked_intervals):
+            continue
         pct = float(row[2])
         d = det.get(t)
         person_area = float(d[1]) if d else 0.0
@@ -1453,7 +1484,9 @@ def _peak_windows(series: Any, detections: Any, limit: int = 6) -> list[dict[str
         if isinstance(r, (list, tuple)) and len(r) >= 3
     }
     det_rows = sorted(
-        (r for r in (detections or []) if isinstance(r, (list, tuple)) and len(r) >= 3),
+        (r for r in (detections or [])
+         if isinstance(r, (list, tuple)) and len(r) >= 3
+         and _in_parked(float(r[0]), parked_intervals)),
         key=lambda r: float(r[0]),
     )
     run_start = run_last = None
@@ -2485,8 +2518,15 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
         _series_all = (event["metrics"] or {}).get("series") or {}
         _dets_all = (event["metrics"] or {}).get("detections") or {}
         _has_series = any(_series_all.values())
+        _parked_ivs = _parked_intervals(event["metrics"])
+        _parked_info = ((event["metrics"] or {}).get("parked") or {})
+        _driving_ivs = (
+            [[float(a), float(b)] for a, b in (_parked_info.get("driving_intervals") or [])]
+            if _parked_info.get("excluded_driving") else []
+        )
         _windows_by_cam = {
-            c: _peak_windows(_series_all.get(c) or [], _dets_all.get(c) or []) for c in cams
+            c: _peak_windows(_series_all.get(c) or [], _dets_all.get(c) or [],
+                             parked_intervals=_parked_ivs) for c in cams
         }
         if any(_windows_by_cam.values()):
             best_cam = max(
@@ -2541,6 +2581,11 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             def _seg_classes(seg: dict) -> list[str]:
                 classes: list[str] = []
                 sm = _seg_summaries.get(seg["filename"]) or {}
+                if _driving_ivs:
+                    _s0, _s1 = float(seg["offset"]), float(seg["offset"]) + float(seg["duration"])
+                    _overlap = sum(max(0.0, min(_s1, b) - max(_s0, a)) for a, b in _driving_ivs)
+                    if _overlap >= 0.5 * max(1.0, _s1 - _s0):
+                        classes.append("driveseg")
                 if (float(sm.get("median_pct") or 99) < 5
                         and float(sm.get("p90_pct") or 99) < 15):
                     classes.append("staticseg")
@@ -2569,6 +2614,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                     tags.append("sudden spike inside")
                 if "sustainedseg" in classes:
                     tags.append("sustained presence inside")
+                if "driveseg" in classes:
+                    tags.append("driving — excluded from scoring and Moments")
                 detail = f" — {', '.join(tags)}" if tags else ""
                 return f"{seg['filename']} — jump to {seg['label']}{detail}"
 
@@ -2584,6 +2631,8 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
                 '<div class="seglabel">Jump to time'
                 + (' <span class="sub">(amber = motion moment · dimmed = static)</span>'
                    if (_windows or _seg_summaries) else "")
+                + (' <span class="sub">· struck-through = driving (excluded from scoring/Moments)</span>'
+                   if _driving_ivs else "")
                 + "</div>"
             )
             moments_html = ""
@@ -2646,6 +2695,23 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
             for cam, m in sorted(cam_metrics.items())
         )
         reasons = "".join(f"<li>{html.escape(r)}</li>" for r in _display_reasons(event))
+        _parked_html = ""
+        if _parked_info.get("excluded_driving"):
+            _pbase = next((v for v in _cam_base.values() if v is not None), None)
+
+            def _pwin(a: float, b: float) -> str:
+                if _pbase is not None:
+                    return f"{_fmt12(_pbase + timedelta(seconds=a))}–{_fmt12(_pbase + timedelta(seconds=b))}"
+                return f"{a:.0f}s–{b:.0f}s"
+
+            _pwins = ", ".join(_pwin(float(a), float(b)) for a, b in (_parked_info.get("intervals") or []))
+            _dsec = float(_parked_info.get("driving_sec") or 0)
+            _parked_html = (
+                f'<p class="hint"><strong>Parked window(s): {_pwins}</strong> — scored on parked footage only. '
+                f'{int(_dsec // 60)}m{int(round(_dsec % 60)):02d}s of driving in this bundle is '
+                f'excluded from the score and Moments (struck-through segments below; '
+                f'footage itself is untouched).</p>'
+            )
         feedback_items = "".join(
             f'<li>'
             + (f'<span class="sub">{html.escape(CAMERA_LABELS.get(fb["camera"], fb["camera"]))}:</span> '
@@ -2921,7 +2987,7 @@ def create_app(library: str | Path, db_path: str | Path | None = None) -> FastAP
   <div class="focuscol">
     {_player_controls_html}
     <div id="camwrap" class="focuswrap">{''.join(videos) if videos else '<p>No video files recorded for this event.</p>'}</div>
-    {_player_hint_html}
+    {_parked_html}{_player_hint_html}
   </div>
   <aside class="sidecol">
     <section class="panel">

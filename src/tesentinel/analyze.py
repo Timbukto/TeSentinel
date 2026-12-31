@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import gc
 import os
+import statistics
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -81,6 +82,133 @@ def tier_for_score(score: float, config: dict) -> str:
     if score >= float(a.get("brief_threshold") or 30.0):
         return "brief_look"
     return "likely_boring"
+
+
+# Ego-motion (driving) vs parked discrimination. A Tesla Sentry bundle is a
+# continuous ~11-minute recording window ending at the trigger, so a trigger
+# minutes after parking includes the drive in (dashcam buffer) — and a
+# departure trigger includes driving away. Two independent signals agree on
+# real bundles and are unioned here:
+#  - Motion: driving moves *every* camera at once, so the per-second
+#    cross-camera median of pct_changed separates the regimes (parked
+#    medians near 0-1%, driving 5-25%); a person at the car disturbs one or
+#    two cameras and never the median. Slow lot-creep can stay under the
+#    motion threshold, which is where the second signal matters.
+#  - Container fps: driving segments probe at ~36fps, parked Sentry at
+#    ~24fps on this car (1.5x), with transitions blended inside one segment.
+#    Only a decisive fps split (max/min >= 1.4) is trusted, and it can only
+#    extend driving intervals, never create a parked window on its own.
+DRIVING_MEDIAN_PCT = 3.0
+_DRIVING_GAP_BRIDGE_SEC = 15   # tolerate brief stops/slow rolls inside a drive
+_DRIVING_MIN_RUN_SEC = 45      # shorter ego-motion bursts are not a drive leg
+_PARKED_MIN_SLICE_SEC = 45     # edge slices: parked spell before/after a drive
+_PARKED_MIN_INTERIOR_SEC = 60  # interior slices: traffic stops don't count
+_EXCLUDE_MIN_DRIVING_SEC = 60
+_EXCLUDE_MIN_PARKED_SEC = 60
+_FPS_DRIVE_RATIO = 1.4         # min fps split between parked/driving clusters
+
+
+def _fmt_mmss(sec: float) -> str:
+    sec = int(round(float(sec)))
+    return f"{sec // 60}:{sec % 60:02d}"
+
+
+def parked_window_from_samples(
+    samples_by_cam: dict[str, list[dict[str, Any]]],
+    segment_fps: list[tuple[float, float, float]] | None = None,
+) -> dict[str, Any]:
+    """Detect driving intervals in an event and the parked window(s) around them.
+
+    Pure function over motion samples (``t_sec``/``pct_changed`` per camera),
+    unit-tested directly, optionally corroborated by per-segment container
+    fps ``(offset_sec, duration_sec, fps)`` — see the module comment above:
+    a decisive fps split (driving-mode segments at >=1.4x the parked-mode
+    fps) extends the motion-detected driving intervals to cover slow
+    lot-creep that stays under the motion threshold. Returns the dict
+    stored as ``metrics["parked"]``: ``intervals`` are the parked slices
+    worth scoring (edge slices >=45s, interior slices >=60s so traffic
+    stops mid-drive don't masquerade as parking), ``driving_intervals``
+    the excluded ego-motion legs, and ``excluded_driving`` is True only
+    when there is at least a minute of driving *and* at least a minute of
+    parked footage — in every other case (pure parked, pure driving,
+    too-short legs) the caller scores in full and the UI does not restrict
+    Moments, so nothing is ever trimmed away on a guess. Intervals are
+    [start, end) seconds from the first segment start.
+    """
+    per_sec: dict[int, list[float]] = {}
+    for samples in (samples_by_cam or {}).values():
+        best: dict[int, float] = {}
+        for s in samples or []:
+            sec = int(float(s.get("t_sec") or 0.0))
+            pct = float(s.get("pct_changed") or 0.0)
+            if pct > best.get(sec, -1.0):
+                best[sec] = pct
+        for sec, pct in best.items():
+            per_sec.setdefault(sec, []).append(pct)
+    empty = {"intervals": [], "driving_intervals": [], "parked_sec": 0.0,
+             "driving_sec": 0.0, "total_sec": 0.0, "excluded_driving": False}
+    if not per_sec:
+        return empty
+    secs = sorted(per_sec)
+    cross = {s: statistics.median(per_sec[s]) for s in secs}
+    flagged = [s for s in secs if cross[s] >= DRIVING_MEDIAN_PCT]
+    # Merge flagged seconds into runs, bridging unflagged gaps of <=15s
+    # (stopped at a light mid-drive must not read as "parked").
+    runs: list[tuple[int, int, int]] = []  # (first_flagged, last_flagged+1, n_flagged)
+    for s in flagged:
+        if runs and s - runs[-1][1] + 1 <= _DRIVING_GAP_BRIDGE_SEC:
+            a, _b, n = runs[-1]
+            runs[-1] = (a, s + 1, n + 1)
+        else:
+            runs.append((s, s + 1, 1))
+    driving = [[a, b] for a, b, n in runs
+               if b - a >= _DRIVING_MIN_RUN_SEC and n >= 0.5 * (b - a)]
+    # Corroborate with container fps when the split is decisive (e.g.
+    # parked Sentry segments at ~24fps vs driving at ~36fps on this car).
+    # fps can only extend driving coverage (slow-speed creep), never widen
+    # the parked window, and blended transition segments may overshoot the
+    # true park moment by at most one segment.
+    fps_vals = [float(f) for _o, _d, f in (segment_fps or []) if f]
+    if fps_vals and min(fps_vals) > 0 and max(fps_vals) >= min(fps_vals) * _FPS_DRIVE_RATIO:
+        _hi = max(fps_vals)
+        fps_driving = [[int(o), int(o + d)] for o, d, f in (segment_fps or [])
+                       if f and float(f) >= 0.9 * _hi]
+        merged: list[list[int]] = []
+        for a, b in sorted(driving + fps_driving):
+            if merged and a <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], b)
+            else:
+                merged.append([a, b])
+        driving = merged
+    span_start, span_end = secs[0], secs[-1] + 1
+    parked: list[list[int]] = []
+    cursor = span_start
+    for a, b in driving:
+        if a > cursor:
+            parked.append([cursor, a])
+        cursor = max(cursor, b)
+    if cursor < span_end:
+        parked.append([cursor, span_end])
+    kept_parked = [
+        iv for iv in parked
+        if iv[1] - iv[0] >= (
+            _PARKED_MIN_SLICE_SEC
+            if iv[0] <= span_start or iv[1] >= span_end
+            else _PARKED_MIN_INTERIOR_SEC)
+    ]
+    driving_sec = float(sum(b - a for a, b in driving))
+    parked_sec = float(sum(b - a for a, b in kept_parked))
+    return {
+        "intervals": kept_parked,
+        "driving_intervals": driving,
+        "parked_sec": parked_sec,
+        "driving_sec": driving_sec,
+        "total_sec": float(span_end - span_start),
+        "excluded_driving": bool(
+            driving_sec >= _EXCLUDE_MIN_DRIVING_SEC
+            and parked_sec >= _EXCLUDE_MIN_PARKED_SEC
+        ),
+    }
 
 
 class YoloDetector:
@@ -329,8 +457,35 @@ def analyze_event(
         if seg_dur:
             duration_by_cam[cam] = offset + seg_dur
 
+    # Split driving legs out of the bundle: score, detect and pick heroes
+    # from parked footage only (when a real parked window exists). The full
+    # motion series below still covers the whole bundle, and no source file
+    # is touched — the driving spans stay available in the UI, dimmed.
+    _files_by_cam: dict[str, list[Any]] = {}
+    for _f in files:
+        _files_by_cam.setdefault(_f["camera"], []).append(_f)
+    _fps_files = (max(_files_by_cam.values(), key=len)
+                  if _files_by_cam else [])
+    segment_fps: list[tuple[float, float, float]] = []
+    _off = 0.0
+    for _f in sorted(_fps_files, key=lambda x: x["filename"]):
+        _probe = probes.get(_f["filename"]) or {}
+        _dur = float(_probe.get("duration_sec") or 60.0)
+        if _probe.get("fps"):
+            segment_fps.append((_off, _dur, float(_probe["fps"])))
+        _off += _dur
+    parked_info = parked_window_from_samples(samples_by_cam, segment_fps=segment_fps)
+    scoring_by_cam = samples_by_cam
+    if parked_info.get("excluded_driving"):
+        _ivs = [(float(a), float(b)) for a, b in parked_info["intervals"]]
+        scoring_by_cam = {
+            cam: [s for s in samples
+                  if any(a <= float(s.get("t_sec") or 0.0) < b for a, b in _ivs)]
+            for cam, samples in samples_by_cam.items()
+        }
+
     best_frames: dict[str, str] = {}
-    for cam, samples in samples_by_cam.items():
+    for cam, samples in scoring_by_cam.items():
         camera_metrics[cam] = summarize_camera(samples) if samples else {"samples": 0}
         kept = [s for s in samples if s.get("frame") is not None]
         if detector is not None and kept:
@@ -375,7 +530,9 @@ def analyze_event(
             cur[0] = max(cur[0], float(s.get("mean_diff") or 0.0))
             cur[1] = max(cur[1], float(s.get("pct_changed") or 0.0))
         series[cam] = [[t, round(v[0], 2), round(v[1], 1)] for t, v in sorted(bins.items())]
-        kept = [s for s in samples if s.get("frame") is not None]
+        # Detection series aligns with the (parked-only) detector run above;
+        # the motion series intentionally keeps the full bundle timeline.
+        kept = [s for s in (scoring_by_cam.get(cam) or []) if s.get("frame") is not None]
         dets = per_camera_detections.get(cam) or []
         det_series[cam] = [
             [
@@ -397,6 +554,21 @@ def analyze_event(
     score = motion if not det_features else min(100.0, motion * 0.6 + boost)
 
     reasons = build_reasons(camera_metrics, det_features, notes, det_by_cam=det_by_cam)
+    if parked_info.get("excluded_driving"):
+        _windows = ", ".join(
+            f"{_fmt_mmss(a)}–{_fmt_mmss(b)}" for a, b in parked_info["intervals"]
+        )
+        reasons.insert(0, (
+            f"Driving footage excluded from scoring "
+            f"({_fmt_mmss(parked_info['driving_sec'])} of ego-motion); "
+            f"scored on parked window(s) {_windows}. Driving accidents are "
+            f"out of scope — the drive is kept in the timeline, dimmed."
+        ))
+    elif parked_info.get("driving_sec", 0.0) >= _EXCLUDE_MIN_DRIVING_SEC:
+        reasons.insert(0, (
+            "No parked window of 60s+ found — this bundle appears to be "
+            "mostly driving footage; scored in full."
+        ))
     metrics = {
         "cameras": camera_metrics,
         "probes": probes,
@@ -409,6 +581,7 @@ def analyze_event(
         "segments": segment_summaries,
         "series": series,
         "detections": det_series,
+        "parked": parked_info,
     }
 
     vlm_result = None

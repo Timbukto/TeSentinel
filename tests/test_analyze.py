@@ -10,6 +10,7 @@ from tesentinel.analyze import (
     build_reasons,
     camera_motion_score,
     detector_boost,
+    parked_window_from_samples,
     score_motion,
     summarize_camera,
     tier_for_score,
@@ -87,6 +88,93 @@ class TestScoring(unittest.TestCase):
         }
         self.assertGreaterEqual(detector_boost(feats), 40.0)
         self.assertLessEqual(detector_boost(feats), 45.0)
+
+
+def _cam_samples(pct_by_sec, cams=("front", "back", "left_pillar", "right_pillar")):
+    return {
+        cam: [{"t_sec": float(t), "pct_changed": pct}
+              for t, pct in pct_by_sec]
+        for cam in cams
+    }
+
+
+class TestParkedWindow(unittest.TestCase):
+    """Driving legs (every camera moving together) split from parked spans."""
+
+    def test_pure_parked_scores_in_full(self):
+        info = parked_window_from_samples(_cam_samples([(t, 0.5) for t in range(300)]))
+        self.assertFalse(info["excluded_driving"])
+        self.assertEqual(info["driving_sec"], 0.0)
+        self.assertEqual(info["intervals"], [[0, 300]])
+
+    def test_driving_prefix_excluded(self):
+        rows = [(t, 12.0 if t < 300 else 0.5) for t in range(600)]
+        info = parked_window_from_samples(_cam_samples(rows))
+        self.assertTrue(info["excluded_driving"])
+        self.assertEqual(info["driving_intervals"], [[0, 300]])
+        self.assertEqual(info["intervals"], [[300, 600]])
+
+    def test_park_drive_park_keeps_both_parked_spans(self):
+        rows = [(t, 12.0 if 120 <= t < 420 else 0.5) for t in range(600)]
+        info = parked_window_from_samples(_cam_samples(rows))
+        self.assertTrue(info["excluded_driving"])
+        self.assertEqual(info["intervals"], [[0, 120], [420, 600]])
+
+    def test_person_in_one_camera_is_not_driving(self):
+        samples = _cam_samples([(t, 0.5) for t in range(300)])
+        samples["front"] = [{"t_sec": float(t), "pct_changed": 15.0}
+                            for t in range(300)]
+        info = parked_window_from_samples(samples)
+        self.assertFalse(info["excluded_driving"])
+        self.assertEqual(info["driving_sec"], 0.0)
+
+    def test_brief_ego_motion_and_traffic_stop_are_not_parked_windows(self):
+        # 30s creep out of a spot: too short to be a drive leg.
+        rows = [(t, 12.0 if t < 30 else 0.5) for t in range(300)]
+        info = parked_window_from_samples(_cam_samples(rows))
+        self.assertFalse(info["excluded_driving"])
+        # 30s stopped at a light mid-drive: too short to be a parked window.
+        rows = [(t, 0.5 if 140 <= t < 170 else 12.0) for t in range(300)]
+        info = parked_window_from_samples(_cam_samples(rows))
+        self.assertFalse(info["excluded_driving"])
+        self.assertEqual(info["intervals"], [])
+
+    def test_pure_driving_bundle_is_not_trimmed(self):
+        info = parked_window_from_samples(_cam_samples([(t, 12.0) for t in range(300)]))
+        self.assertFalse(info["excluded_driving"])
+        self.assertEqual(info["intervals"], [])
+        self.assertEqual(info["driving_sec"], 300.0)
+
+    def test_empty_samples(self):
+        info = parked_window_from_samples({})
+        self.assertFalse(info["excluded_driving"])
+        self.assertEqual(info["total_sec"], 0.0)
+
+    def test_interior_quiet_slice_is_a_traffic_stop_not_parking(self):
+        rows = [(t, 0.5 if (100 <= t < 150 or t >= 450) else 12.0)
+                for t in range(600)]
+        info = parked_window_from_samples(_cam_samples(rows))
+        self.assertTrue(info["excluded_driving"])
+        self.assertEqual(info["intervals"], [[450, 600]])
+
+    def test_fps_split_extends_driving_over_slow_creep(self):
+        # Motion goes quiet at 250s (slow lot-creep under the motion
+        # threshold), but segments keep probing at driving fps until 360s.
+        rows = [(t, 12.0 if t < 250 else 0.5) for t in range(480)]
+        seg_fps = [(0, 60, 36.0), (60, 60, 36.0), (120, 60, 36.0),
+                   (180, 60, 36.0), (240, 60, 36.0), (300, 60, 36.0),
+                   (360, 60, 24.0), (420, 60, 24.0)]
+        info = parked_window_from_samples(_cam_samples(rows), segment_fps=seg_fps)
+        self.assertTrue(info["excluded_driving"])
+        self.assertEqual(info["driving_intervals"], [[0, 360]])
+        self.assertEqual(info["intervals"], [[360, 480]])
+
+    def test_indecisive_fps_split_is_ignored(self):
+        rows = [(t, 12.0 if t < 300 else 0.5) for t in range(600)]
+        seg_fps = [(t, 60, 25.0) for t in range(0, 600, 60)]
+        info = parked_window_from_samples(_cam_samples(rows), segment_fps=seg_fps)
+        self.assertEqual(info["driving_intervals"], [[0, 300]])
+        self.assertEqual(info["intervals"], [[300, 600]])
 
 
 class TestParallelAnalyze(unittest.TestCase):
